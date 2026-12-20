@@ -17,12 +17,6 @@ android {
     targetSdk = 36
     versionCode = 1
     versionName = "1.0"
-    
-    val apiKey = System.getenv("DRIVE_API_KEY") ?: "AIzaSyCiFkEXB_dE6WD7SzYJ7tzSW8ACN3nXVLw"
-    buildConfigField("String", "DRIVE_API_KEY", "\"$apiKey\"")
-
-    val geminiApiKey = System.getenv("GEMINI_API_KEY") ?: ""
-    buildConfigField("String", "GEMINI_API_KEY", "\"$geminiApiKey\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -109,10 +103,10 @@ dependencies {
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.kotlinx.serialization.json)
-  implementation(libs.retrofit)
-  implementation(libs.converter.moshi)
-  implementation(libs.moshi.kotlin)
-  ksp(libs.moshi.kotlin.codegen)
+  // implementation(libs.retrofit)
+  // implementation(libs.converter.moshi)
+  // implementation(libs.moshi.kotlin)
+  // ksp(libs.moshi.kotlin.codegen)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)

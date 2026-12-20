@@ -1,282 +1,330 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Redo
-import androidx.compose.material.icons.automirrored.filled.Undo
-import androidx.compose.material.icons.filled.AutoFixNormal
-import androidx.compose.material.icons.filled.Create
-import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.TouchApp
+import androidx.compose.material.icons.rounded.AutoFixNormal
+import androidx.compose.material.icons.rounded.Brush
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.LineWeight
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.example.model.AnnotationCommand
 import com.example.model.AnnotationConfig
 import com.example.model.AnnotationTool
+
+private val InkSwatches = listOf(
+    Color(0xFFEF4444), // Clinical Red
+    Color(0xFF14B8A6), // Teal
+    Color(0xFFFACC15), // Classic Yellow Highlighter
+    Color(0xFF3B82F6), // Cobalt Blue
+    Color(0xFF0F172A)  // Ink Black
+)
 
 @Composable
 fun AnnotationToolbar(
     config: AnnotationConfig,
     onConfigChange: (AnnotationConfig) -> Unit,
+    onCommand: (AnnotationCommand) -> Unit,
+    showFingerDrawToggle: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    if (!config.isEnabled) return
-
-    val colors = remember {
-        listOf(
-            Color(0xFFFF5252), // Red
-            Color(0xFF448AFF), // Blue
-            Color(0xFF69F0AE), // Green
-            Color(0xFFFFD740), // Yellow
-            Color(0xFFE0E0E0), // White/Light
-            Color(0xFF212121)  // Dark
-        )
-    }
-
-    var showStrokeSlider by remember { mutableStateOf(false) }
+    var showWidthSlider by remember { mutableStateOf(false) }
+    var showClearConfirm by remember { mutableStateOf(false) }
 
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+        modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = Color(0xFF1E1E24).copy(alpha = 0.92f),
-            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
-            shadowElevation = 8.dp,
-            modifier = Modifier.wrapContentWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Tool Toggle Buttons: Pen, Highlighter, Eraser
-                ToolIconButton(
-                    selected = config.tool == AnnotationTool.PEN,
-                    icon = Icons.Default.Create,
-                    contentDescription = "Pen",
-                    onClick = {
-                        val defaultWidth = if (config.strokeWidth > 16f) 6f else config.strokeWidth
-                        onConfigChange(config.copy(tool = AnnotationTool.PEN, strokeWidth = defaultWidth))
-                    }
-                )
-
-                ToolIconButton(
-                    selected = config.tool == AnnotationTool.HIGHLIGHTER,
-                    icon = Icons.Default.Edit,
-                    contentDescription = "Highlighter",
-                    onClick = {
-                        val defaultWidth = if (config.strokeWidth < 12f) 20f else config.strokeWidth
-                        onConfigChange(config.copy(tool = AnnotationTool.HIGHLIGHTER, strokeWidth = defaultWidth))
-                    }
-                )
-
-                ToolIconButton(
-                    selected = config.tool == AnnotationTool.ERASER,
-                    icon = Icons.Default.AutoFixNormal,
-                    contentDescription = "Eraser",
-                    onClick = {
-                        val defaultWidth = if (config.strokeWidth < 16f) 28f else config.strokeWidth
-                        onConfigChange(config.copy(tool = AnnotationTool.ERASER, strokeWidth = defaultWidth))
-                    }
-                )
-
-                VerticalDivider(
-                    modifier = Modifier
-                        .height(20.dp)
-                        .width(1.dp),
-                    color = Color.White.copy(alpha = 0.15f)
-                )
-
-                // Color Swatches (if not Eraser)
-                if (config.tool != AnnotationTool.ERASER) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        colors.forEach { color ->
-                            val isSelected = config.color.value == color.value
-                            val displayColor = if (config.tool == AnnotationTool.HIGHLIGHTER) color.copy(alpha = 0.6f) else color
-                            Box(
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .clip(CircleShape)
-                                    .background(displayColor)
-                                    .border(
-                                        width = if (isSelected) 2.dp else 0.dp,
-                                        color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                        shape = CircleShape
-                                    )
-                                    .clickable { onConfigChange(config.copy(color = color)) }
-                            )
-                        }
-                    }
-
-                    VerticalDivider(
-                        modifier = Modifier
-                            .height(20.dp)
-                            .width(1.dp),
-                        color = Color.White.copy(alpha = 0.15f)
-                    )
-                }
-
-                // Stroke Weight Button (Click toggles subtle slider below)
-                IconButton(
-                    onClick = { showStrokeSlider = !showStrokeSlider },
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(if (showStrokeSlider) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else Color.Transparent)
-                ) {
-                    val dotSize = (config.strokeWidth.coerceIn(4f, 28f) / 2.5f).dp
-                    Box(
-                        modifier = Modifier
-                            .size(dotSize)
-                            .clip(CircleShape)
-                            .background(
-                                if (config.tool == AnnotationTool.ERASER) Color.Gray
-                                else if (config.tool == AnnotationTool.HIGHLIGHTER) config.color.copy(alpha = 0.6f)
-                                else config.color
-                            )
-                    )
-                }
-
-                VerticalDivider(
-                    modifier = Modifier
-                        .height(20.dp)
-                        .width(1.dp),
-                    color = Color.White.copy(alpha = 0.15f)
-                )
-
-                // Undo / Redo / Clear
-                IconButton(
-                    onClick = { onConfigChange(config.copy(undoTrigger = config.undoTrigger + 1)) },
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Undo,
-                        contentDescription = "Undo",
-                        tint = Color.White.copy(alpha = 0.85f),
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = { onConfigChange(config.copy(redoTrigger = config.redoTrigger + 1)) },
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Redo,
-                        contentDescription = "Redo",
-                        tint = Color.White.copy(alpha = 0.85f),
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = { onConfigChange(config.copy(clearTrigger = config.clearTrigger + 1)) },
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.DeleteSweep,
-                        contentDescription = "Clear All",
-                        tint = MaterialTheme.colorScheme.error.copy(alpha = 0.9f),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-        }
-
-        // Expandable Stroke Width Slider popup
-        AnimatedVisibility(
-            visible = showStrokeSlider,
-            enter = fadeIn(),
-            exit = fadeOut()
-        ) {
+        if (showWidthSlider) {
             Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = Color(0xFF1E1E24).copy(alpha = 0.92f),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
-                modifier = Modifier
-                    .padding(top = 6.dp)
-                    .width(220.dp)
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                tonalElevation = 2.dp,
+                modifier = Modifier.padding(bottom = 8.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = "Size",
-                        color = Color.White.copy(alpha = 0.7f),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium
+                        text = "${config.strokeWidth.toInt()} px",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.width(44.dp)
                     )
                     Slider(
                         value = config.strokeWidth,
                         onValueChange = { onConfigChange(config.copy(strokeWidth = it)) },
-                        valueRange = 2f..44f,
-                        modifier = Modifier.weight(1f),
-                        colors = SliderDefaults.colors(
-                            thumbColor = MaterialTheme.colorScheme.primary,
-                            activeTrackColor = MaterialTheme.colorScheme.primary,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.2f)
+                        valueRange = 2f..28f,
+                        modifier = Modifier.width(156.dp)
+                    )
+                }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            tonalElevation = 4.dp,
+            shadowElevation = 6.dp
+        ) {
+            Row(
+                modifier = Modifier
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                ToolButton(
+                    icon = Icons.Rounded.Edit,
+                    contentDescription = "Pen tool",
+                    selected = config.tool == AnnotationTool.PEN,
+                    onClick = {
+                        onConfigChange(
+                            config.copy(
+                                isEnabled = true,
+                                tool = AnnotationTool.PEN,
+                                strokeWidth = if (config.tool == AnnotationTool.HIGHLIGHTER) 4f else config.strokeWidth
+                            )
                         )
+                    },
+                    tag = "tool_pen"
+                )
+                ToolButton(
+                    icon = Icons.Rounded.Brush,
+                    contentDescription = "Highlighter tool",
+                    selected = config.tool == AnnotationTool.HIGHLIGHTER,
+                    onClick = {
+                        onConfigChange(
+                            config.copy(
+                                isEnabled = true,
+                                tool = AnnotationTool.HIGHLIGHTER,
+                                strokeWidth = maxOf(config.strokeWidth, 16f)
+                            )
+                        )
+                    },
+                    tag = "tool_highlighter"
+                )
+                ToolButton(
+                    icon = Icons.Rounded.AutoFixNormal,
+                    contentDescription = "Stroke eraser",
+                    selected = config.tool == AnnotationTool.ERASER,
+                    onClick = {
+                        onConfigChange(config.copy(isEnabled = true, tool = AnnotationTool.ERASER))
+                    },
+                    tag = "tool_eraser"
+                )
+
+                if (showFingerDrawToggle) {
+                    ToolbarDivider()
+                    ToolButton(
+                        icon = Icons.Outlined.TouchApp,
+                        contentDescription = if (config.fingerDrawEnabled) {
+                            "Finger draws (tap for stylus-only draw)"
+                        } else {
+                            "Stylus draws, finger scrolls (tap to draw with finger)"
+                        },
+                        selected = config.fingerDrawEnabled,
+                        onClick = {
+                            onConfigChange(config.copy(fingerDrawEnabled = !config.fingerDrawEnabled))
+                        },
+                        tag = "tool_finger_draw_toggle"
+                    )
+                }
+
+                ToolbarDivider()
+
+                InkSwatches.forEachIndexed { idx, swatch ->
+                    val isSelected = config.color == swatch && config.tool != AnnotationTool.ERASER
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                onConfigChange(
+                                    config.copy(
+                                        isEnabled = true,
+                                        color = swatch,
+                                        tool = if (config.tool == AnnotationTool.ERASER) AnnotationTool.PEN else config.tool
+                                    )
+                                )
+                            }
+                            .testTag("ink_swatch_$idx"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(if (isSelected) 22.dp else 18.dp)
+                                .clip(CircleShape)
+                                .background(swatch)
+                                .border(
+                                    width = if (isSelected) 2.5.dp else 1.dp,
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outline
+                                    },
+                                    shape = CircleShape
+                                )
+                        )
+                    }
+                }
+
+                ToolbarDivider()
+
+                ToolButton(
+                    icon = Icons.Rounded.LineWeight,
+                    contentDescription = "Stroke width",
+                    selected = showWidthSlider,
+                    onClick = { showWidthSlider = !showWidthSlider },
+                    tag = "tool_stroke_width"
+                )
+
+                IconButton(
+                    onClick = { onCommand(AnnotationCommand.Undo) },
+                    modifier = Modifier.testTag("tool_undo")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Undo,
+                        contentDescription = "Undo stroke",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                IconButton(
+                    onClick = { onCommand(AnnotationCommand.Redo) },
+                    modifier = Modifier.testTag("tool_redo")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Redo,
+                        contentDescription = "Redo stroke",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                IconButton(
+                    onClick = { showClearConfirm = true },
+                    modifier = Modifier.testTag("tool_clear")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DeleteOutline,
+                        contentDescription = "Clear page ink",
+                        tint = MaterialTheme.colorScheme.error
                     )
                 }
             }
         }
     }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            title = { Text("Clear ink on this page?") },
+            text = { Text("All drawings on the current page will be removed.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearConfirm = false
+                        onCommand(AnnotationCommand.Clear)
+                    }
+                ) {
+                    Text("Clear", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 }
 
 @Composable
-private fun ToolIconButton(
-    selected: Boolean,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+private fun ToolButton(
+    icon: ImageVector,
     contentDescription: String,
-    onClick: () -> Unit
+    selected: Boolean,
+    onClick: () -> Unit,
+    tag: String
 ) {
-    val bgColor by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f) else Color.Transparent,
-        label = "bgColor"
-    )
-    val tintColor by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.7f),
-        label = "tintColor"
-    )
+    val containerColor = if (selected) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        Color.Transparent
+    }
+    val tint = if (selected) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
 
-    Box(
+    IconButton(
+        onClick = onClick,
         modifier = Modifier
-            .size(34.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(bgColor)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
+            .clip(CircleShape)
+            .background(containerColor)
+            .testTag(tag)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = tintColor,
-            modifier = Modifier.size(18.dp)
+            tint = tint,
+            modifier = Modifier.size(20.dp)
         )
     }
+}
+
+@Composable
+private fun ToolbarDivider() {
+    Spacer(modifier = Modifier.width(4.dp))
+    Box(
+        modifier = Modifier
+            .width(1.dp)
+            .height(22.dp)
+            .background(MaterialTheme.colorScheme.outlineVariant)
+    )
+    Spacer(modifier = Modifier.width(4.dp))
 }

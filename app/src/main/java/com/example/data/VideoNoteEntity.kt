@@ -8,5 +8,14 @@ data class VideoNoteEntity(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,
     val videoUri: String,
     val timestamp: Long,
-    val noteText: String
-)
+    val noteText: String,
+    val source: String = SOURCE_USER
+) {
+    val isAiGenerated: Boolean
+        get() = source == SOURCE_AI
+
+    companion object {
+        const val SOURCE_USER = "USER"
+        const val SOURCE_AI = "AI"
+    }
+}

@@ -11,9 +11,15 @@ interface VideoNoteDao {
     @Query("SELECT * FROM video_notes WHERE videoUri = :videoUri ORDER BY timestamp ASC")
     fun getNotesForVideo(videoUri: String): Flow<List<VideoNoteEntity>>
 
+    @Query("SELECT * FROM video_notes ORDER BY id DESC")
+    fun getAllNotes(): Flow<List<VideoNoteEntity>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertNote(note: VideoNoteEntity)
 
     @Query("DELETE FROM video_notes WHERE id = :noteId")
     suspend fun deleteNote(noteId: Int)
+
+    @Query("DELETE FROM video_notes WHERE videoUri = :videoUri")
+    suspend fun deleteNotesForVideo(videoUri: String)
 }

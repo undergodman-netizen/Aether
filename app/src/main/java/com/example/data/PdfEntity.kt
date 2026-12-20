@@ -9,5 +9,9 @@ data class PdfEntity(
     val uri: String,
     val title: String,
     val subject: String = "Other",
-    val timestampAdded: Long = System.currentTimeMillis()
+    val timestampAdded: Long = System.currentTimeMillis(),
+    val lastPageIndex: Int = 0,
+    val lastScrollOffsetFraction: Float = 0f,
+    val lastOpenedAt: Long = 0L,
+    val isPinned: Boolean = false
 )

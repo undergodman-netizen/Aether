@@ -1,349 +1,293 @@
 package com.example
 
+import android.content.Context
 import android.os.Bundle
-import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.viewModels
-import androidx.compose.animation.AnimatedContentTransitionScope
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.navigation.NavType
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.rememberNavController
-import androidx.navigation.navArgument
-import com.example.ui.screens.HomeScreen
-import com.example.ui.screens.LibraryScreen
-import com.example.ui.screens.PlayerScreen
-import com.example.ui.screens.SubjectDetailScreen
-import com.example.ui.screens.SubjectListScreen
-import com.example.ui.screens.SettingsScreen
-import com.example.ui.screens.HistoryScreen
-import com.example.ui.screens.BookmarksScreen
-import com.example.ui.theme.AetherTheme
-import com.example.viewmodel.VideoViewModel
-import com.example.viewmodel.VideoViewModelFactory
-import java.nio.charset.StandardCharsets
-import android.util.Base64
-
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Scaffold
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navDeepLink
+import androidx.navigation.toRoute
+import com.example.navigation.BookmarksRoute
+import com.example.navigation.HistoryRoute
+import com.example.navigation.HomeRoute
+import com.example.navigation.LibraryRoute
+import com.example.navigation.NavUriCodec
+import com.example.navigation.PdfViewerRoute
+import com.example.navigation.PlayerRoute
+import com.example.navigation.SettingsRoute
+import com.example.navigation.SubjectDetailRoute
+import com.example.navigation.SubjectsRoute
+import com.example.navigation.VideoShotsRoute
 import com.example.ui.components.AetherBottomBar
 import com.example.ui.components.AetherNavigationRail
-
+import com.example.ui.components.AetherTopTab
+import com.example.ui.screens.BookmarksScreen
+import com.example.ui.screens.HistoryScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.KEY_DARK_THEME
+import com.example.ui.screens.LibraryScreen
+import com.example.ui.screens.PdfViewerScreen
+import com.example.ui.screens.PlayerScreen
+import com.example.ui.screens.SETTINGS_PREFS_NAME
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SubjectDetailScreen
+import com.example.ui.screens.SubjectListScreen
+import com.example.ui.screens.VideoShotsScreen
+import com.example.ui.theme.AetherTheme
+import com.example.ui.theme.ThemeConfig
+import com.example.viewmodel.VideoViewModel
 import org.koin.androidx.compose.koinViewModel
-import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
-import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 
-@OptIn(androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi::class)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val prefs = getSharedPreferences(SETTINGS_PREFS_NAME, Context.MODE_PRIVATE)
+        ThemeConfig.isDarkTheme = prefs.getBoolean(KEY_DARK_THEME, true)
+
         enableEdgeToEdge()
-
-        val sharedPreferences = getSharedPreferences("StudyMemory", MODE_PRIVATE)
-        com.example.ui.theme.ThemeConfig.isDarkTheme = sharedPreferences.getBoolean("dark_theme", true)
-
         setContent {
             AetherTheme {
-                val navController = rememberNavController()
-                val navBackStackEntry by navController.currentBackStackEntryAsState()
-                val currentRoute = navBackStackEntry?.destination?.route ?: "home"
-                
-                val windowSizeClass = calculateWindowSizeClass(this)
-                val isWideScreen = windowSizeClass.widthSizeClass != WindowWidthSizeClass.Compact
-                val hideNavigationBar = currentRoute.startsWith("player") || currentRoute.startsWith("pdf") || currentRoute.startsWith("videoShots")
-
-                if (isWideScreen && !hideNavigationBar) {
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        AetherNavigationRail(
-                            currentRoute = currentRoute,
-                            onNavigate = { route ->
-                                navController.navigate(route) {
-                                    popUpTo("home") { 
-                                        saveState = true 
-                                    }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            }
-                        )
-                        Box(modifier = Modifier.weight(1f)) {
-                            NavHostWrapper(navController, isWideScreen)
-                        }
-                    }
-                } else if (!hideNavigationBar) {
-                    Scaffold(
-                        bottomBar = {
-                            AetherBottomBar(
-                                currentRoute = currentRoute,
-                                onNavigate = { route ->
-                                    navController.navigate(route) {
-                                        popUpTo("home") { 
-                                            saveState = true 
-                                        }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                }
-                            )
-                        },
-                        contentWindowInsets = WindowInsets(0.dp, 0.dp, 0.dp, 0.dp)
-                    ) { innerPadding ->
-                        Box(modifier = Modifier.padding(innerPadding).fillMaxSize()) {
-                            NavHostWrapper(navController, isWideScreen)
-                        }
-                    }
-                } else {
-                    NavHostWrapper(navController, isWideScreen)
-                }
+                AetherApp()
             }
         }
     }
 }
 
-@androidx.compose.runtime.Composable
-fun NavHostWrapper(navController: androidx.navigation.NavHostController, isWideScreen: Boolean) {
+@Composable
+private fun AetherApp(
+    videoViewModel: VideoViewModel = koinViewModel()
+) {
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val destination = backStackEntry?.destination
+
+    val isFullScreenRoute = destination?.hasRoute<PlayerRoute>() == true ||
+        destination?.hasRoute<PdfViewerRoute>() == true ||
+        destination?.hasRoute<VideoShotsRoute>() == true
+
+    val selectedTab = when {
+        destination?.hasRoute<SettingsRoute>() == true -> AetherTopTab.SETTINGS
+        destination?.hasRoute<LibraryRoute>() == true ||
+            destination?.hasRoute<SubjectsRoute>() == true ||
+            destination?.hasRoute<SubjectDetailRoute>() == true ||
+            destination?.hasRoute<HistoryRoute>() == true ||
+            destination?.hasRoute<BookmarksRoute>() == true -> AetherTopTab.LIBRARY
+        else -> AetherTopTab.HOME
+    }
+
+    fun navigateToTopTab(tab: AetherTopTab) {
+        val targetRoute: Any = when (tab) {
+            AetherTopTab.HOME -> HomeRoute
+            AetherTopTab.LIBRARY -> LibraryRoute
+            AetherTopTab.SETTINGS -> SettingsRoute
+        }
+        if (tab == selectedTab && tab == AetherTopTab.LIBRARY && destination?.hasRoute<LibraryRoute>() != true) {
+            navController.popBackStack<LibraryRoute>(inclusive = false)
+            return
+        }
+        navController.navigate(targetRoute) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    fun openPlayer(uri: String, startPosition: Long = -1L, replaceExistingPlayer: Boolean = false) {
+        val encoded = NavUriCodec.encode(uri)
+        navController.navigate(PlayerRoute(encodedUri = encoded, startPosition = startPosition)) {
+            if (replaceExistingPlayer) {
+                popUpTo<PlayerRoute> { inclusive = true }
+            }
+            launchSingleTop = true
+        }
+    }
+
+    fun openPdf(uri: String) {
+        navController.navigate(PdfViewerRoute(encodedUri = NavUriCodec.encode(uri))) {
+            launchSingleTop = true
+        }
+    }
+
+    fun openShots(videoUri: String) {
+        navController.navigate(VideoShotsRoute(encodedUri = NavUriCodec.encode(videoUri))) {
+            launchSingleTop = true
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavRail = maxWidth >= 600.dp
+
+        Scaffold(
+            bottomBar = {
+                if (!isFullScreenRoute && !useNavRail) {
+                    AetherBottomBar(
+                        selectedTab = selectedTab,
+                        onTabSelected = ::navigateToTopTab
+                    )
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (isFullScreenRoute) Modifier else Modifier.padding(innerPadding))
+            ) {
+                if (!isFullScreenRoute && useNavRail) {
+                    AetherNavigationRail(
+                        selectedTab = selectedTab,
+                        onTabSelected = ::navigateToTopTab
+                    )
+                }
+
                 NavHost(
                     navController = navController,
-                    startDestination = "home"
+                    startDestination = HomeRoute,
+                    modifier = Modifier.weight(1f)
                 ) {
-                    composable(
-                        route = "home",
-                        enterTransition = { fadeIn(animationSpec = tween(300)) },
-                        exitTransition = { fadeOut(animationSpec = tween(300)) }
-                    ) {
+                    composable<HomeRoute> {
                         HomeScreen(
-                            viewModel = koinViewModel(),
-                            onNavigate = { route -> 
-                                if (route == "library" || route == "home") {
-                                    navController.navigate(route) {
-                                        popUpTo("home") { 
-                                            saveState = true 
-                                        }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                } else {
-                                    navController.navigate(route)
-                                }
-                            },
-                            onVideoClick = { video ->
-                                val encodedUri = Base64.encodeToString(video.uri.toByteArray(StandardCharsets.UTF_8), Base64.URL_SAFE or Base64.NO_WRAP)
-                                val startPos = if (video.lastPlayedPosition > 0) video.lastPlayedPosition else 0L
-                                navController.navigate("player/$encodedUri?startPosition=$startPos")
-                            }
+                            viewModel = videoViewModel,
+                            onVideoClick = { uri, startPos -> openPlayer(uri, startPos) },
+                            onPdfClick = ::openPdf,
+                            onOpenShots = ::openShots,
+                            onOpenSearch = { navigateToTopTab(AetherTopTab.LIBRARY) }
                         )
                     }
 
-                    composable(
-                        route = "library",
-                        enterTransition = { fadeIn(animationSpec = tween(300)) },
-                        exitTransition = { fadeOut(animationSpec = tween(300)) }
-                    ) {
+                    composable<LibraryRoute> {
                         LibraryScreen(
-                            viewModel = koinViewModel(),
-                            onNavigate = { route ->
-                                if (route == "home") {
-                                    navController.navigate("home") {
-                                        popUpTo("home") { inclusive = true }
-                                    }
-                                } else {
-                                    navController.navigate(route)
-                                }
-                            }
-                        )
-                    }
-
-                    composable(
-                        route = "library/history",
-                        enterTransition = { slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Left, tween(300)) },
-                        popExitTransition = { slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Right, tween(300)) }
-                    ) {
-                        HistoryScreen(
-                            viewModel = koinViewModel(),
-                            onBack = { navController.popBackStack() },
-                            onVideoClick = { video ->
-                                val encodedUri = Base64.encodeToString(video.uri.toByteArray(StandardCharsets.UTF_8), Base64.URL_SAFE or Base64.NO_WRAP)
-                                val startPos = if (video.lastPlayedPosition > 0) video.lastPlayedPosition else 0L
-                                navController.navigate("player/$encodedUri?startPosition=$startPos")
-                            }
-                        )
-                    }
-
-                    composable(
-                        route = "library/bookmarks",
-                        enterTransition = { slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Left, tween(300)) },
-                        popExitTransition = { slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Right, tween(300)) }
-                    ) {
-                        BookmarksScreen(
-                            viewModel = koinViewModel(),
-                            onBack = { navController.popBackStack() },
-                            onGroupClick = { videoUri ->
-                                val encodedUri = Base64.encodeToString(videoUri.toByteArray(StandardCharsets.UTF_8), Base64.URL_SAFE or Base64.NO_WRAP)
-                                navController.navigate("videoShots/$encodedUri")
+                            viewModel = videoViewModel,
+                            onSubjectClick = { subject ->
+                                navController.navigate(SubjectDetailRoute(subjectName = subject))
                             },
-                            onShotClick = { videoUri, timestamp ->
-                                val encodedUri = Base64.encodeToString(videoUri.toByteArray(StandardCharsets.UTF_8), Base64.URL_SAFE or Base64.NO_WRAP)
-                                navController.navigate("player/$encodedUri?startPosition=$timestamp")
-                            }
-                        )
-                    }
-                    
-                    composable(
-                        route = "library/subjects",
-                        enterTransition = { slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Left, tween(300)) },
-                        popExitTransition = { slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Right, tween(300)) }
-                    ) {
-                        if (isWideScreen) {
-                            var selectedSubject by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
-                            Row(modifier = Modifier.fillMaxSize()) {
-                                Box(modifier = Modifier.weight(1f).border(1.dp, androidx.compose.ui.graphics.Color.DarkGray)) {
-                                    SubjectListScreen(
-                                        viewModel = koinViewModel(),
-                                        onBack = { navController.popBackStack() },
-                                        onNavigateToSubject = { subjectName ->
-                                            selectedSubject = subjectName
-                                        }
-                                    )
-                                }
-                                Box(modifier = Modifier.weight(2f)) {
-                                    if (selectedSubject != null) {
-                                        SubjectDetailScreen(
-                                            subject = selectedSubject!!,
-                                            viewModel = koinViewModel(),
-                                            onBack = { selectedSubject = null },
-                                            onNavigate = { route -> navController.navigate(route) },
-                                            onVideoClick = { video ->
-                                                val encodedUri = Base64.encodeToString(video.uri.toByteArray(StandardCharsets.UTF_8), Base64.URL_SAFE or Base64.NO_WRAP)
-                                                navController.navigate("player/$encodedUri")
-                                            },
-                                            onPdfClick = { pdf ->
-                                                val encodedUrl = Base64.encodeToString(pdf.uri.toByteArray(StandardCharsets.UTF_8), Base64.URL_SAFE or Base64.NO_WRAP)
-                                                navController.navigate("pdf/$encodedUrl")
-                                            }
-                                        )
-                                    } else {
-                                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
-                                            androidx.compose.material3.Text("Select a subject", color = androidx.compose.ui.graphics.Color.Gray)
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            SubjectListScreen(
-                                viewModel = koinViewModel(),
-                                onBack = { navController.popBackStack() },
-                                onNavigateToSubject = { subjectName ->
-                                    navController.navigate("library/subjects/${Uri.encode(subjectName)}")
-                                }
-                            )
-                        }
-                    }
-
-                    composable(
-                        route = "library/subjects/{subjectName}",
-                        arguments = listOf(navArgument("subjectName") { type = NavType.StringType }),
-                        enterTransition = { slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Left, tween(300)) },
-                        popExitTransition = { slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Right, tween(300)) }
-                    ) { backStackEntry ->
-                        val subjectName = Uri.decode(backStackEntry.arguments?.getString("subjectName") ?: "Other")
-                        SubjectDetailScreen(
-                            subject = subjectName,
-                            viewModel = koinViewModel(),
-                            onBack = { navController.popBackStack() },
-                            onNavigate = { route -> navController.navigate(route) },
-                            onVideoClick = { video ->
-                                val encodedUri = Base64.encodeToString(video.uri.toByteArray(StandardCharsets.UTF_8), Base64.URL_SAFE or Base64.NO_WRAP)
-                                val startPos = if (video.lastPlayedPosition > 0) video.lastPlayedPosition else 0L
-                                navController.navigate("player/$encodedUri?startPosition=$startPos")
+                            onSubjectsListClick = {
+                                navController.navigate(SubjectsRoute)
                             },
-                            onPdfClick = { pdf ->
-                                val encodedUrl = Base64.encodeToString(pdf.uri.toByteArray(StandardCharsets.UTF_8), Base64.URL_SAFE or Base64.NO_WRAP)
-                                navController.navigate("pdf/$encodedUrl")
-                            }
+                            onHistoryClick = {
+                                navController.navigate(HistoryRoute)
+                            },
+                            onBookmarksClick = {
+                                navController.navigate(BookmarksRoute)
+                            },
+                            onVideoClick = { uri, startPos -> openPlayer(uri, startPos) },
+                            onPdfClick = ::openPdf
                         )
                     }
 
-                    composable(
-                        route = "pdf/{encodedUrl}",
-                        arguments = listOf(navArgument("encodedUrl") { type = NavType.StringType }),
-                        enterTransition = { slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Up, tween(300)) },
-                        popExitTransition = { slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Down, tween(300)) }
-                    ) { backStackEntry ->
-                        val encodedUrl = backStackEntry.arguments?.getString("encodedUrl") ?: ""
-                        com.example.ui.screens.PdfViewerScreen(
-                            encodedUrl = encodedUrl,
+                    composable<SubjectsRoute> {
+                        SubjectListScreen(
+                            viewModel = videoViewModel,
+                            onSubjectClick = { subject ->
+                                navController.navigate(SubjectDetailRoute(subjectName = subject))
+                            },
                             onBack = { navController.popBackStack() }
                         )
                     }
 
-                    composable(
-                        route = "player/{encodedUri}?startPosition={startPosition}",
-                        arguments = listOf(
-                            navArgument("encodedUri") { type = NavType.StringType },
-                            navArgument("startPosition") { type = NavType.LongType; defaultValue = -1L }
-                        ),
-                        enterTransition = { slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Up, tween(300)) },
-                        popExitTransition = { slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Down, tween(300)) }
-                    ) { backStackEntry ->
-                        val encodedUri = backStackEntry.arguments?.getString("encodedUri") ?: ""
-                        val startPosition = backStackEntry.arguments?.getLong("startPosition") ?: -1L
-                        val uri = String(Base64.decode(encodedUri, Base64.URL_SAFE or Base64.NO_WRAP), StandardCharsets.UTF_8)
-                        PlayerScreen(
-                            videoUri = uri,
-                            viewModel = koinViewModel(),
-                            startPositionMs = startPosition,
-                            onBack = { navController.popBackStack() },
-                            onOpenVideoShots = {
-                                navController.navigate("videoShots/$encodedUri")
-                            }
+                    composable<SubjectDetailRoute> { entry ->
+                        val route = entry.toRoute<SubjectDetailRoute>()
+                        SubjectDetailScreen(
+                            subjectName = route.subjectName,
+                            viewModel = videoViewModel,
+                            onVideoClick = { uri, startPos -> openPlayer(uri, startPos) },
+                            onPdfClick = ::openPdf,
+                            onOpenShots = ::openShots,
+                            onBack = { navController.popBackStack() }
                         )
                     }
 
-                    composable(
-                        route = "videoShots/{encodedUri}",
-                        arguments = listOf(navArgument("encodedUri") { type = NavType.StringType }),
-                        enterTransition = { slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Up, tween(300)) },
-                        popExitTransition = { slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Down, tween(300)) }
-                    ) { backStackEntry ->
-                        val encodedUri = backStackEntry.arguments?.getString("encodedUri") ?: ""
-                        val uri = String(Base64.decode(encodedUri, Base64.URL_SAFE or Base64.NO_WRAP), StandardCharsets.UTF_8)
-                        com.example.ui.screens.VideoShotsScreen(
-                            videoUri = uri,
-                            viewModel = koinViewModel(),
-                            onBack = { navController.popBackStack() },
-                            onShotClick = { timestamp ->
-                                navController.navigate("player/$encodedUri?startPosition=$timestamp") {
-                                    popUpTo("player/$encodedUri") { inclusive = true }
-                                }
-                            }
+                    composable<HistoryRoute> {
+                        HistoryScreen(
+                            viewModel = videoViewModel,
+                            onVideoClick = { uri, startPos -> openPlayer(uri, startPos) },
+                            onOpenShots = ::openShots,
+                            onBack = { navController.popBackStack() }
                         )
                     }
 
-                    composable(
-                        route = "settings",
-                        enterTransition = { fadeIn(animationSpec = tween(300)) },
-                        exitTransition = { fadeOut(animationSpec = tween(300)) }
-                    ) {
+                    composable<BookmarksRoute> {
+                        BookmarksScreen(
+                            viewModel = videoViewModel,
+                            onOpenShots = ::openShots,
+                            onJumpToTimestamp = { uri, ts -> openPlayer(uri, ts) },
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
+
+                    composable<PdfViewerRoute> { entry ->
+                        val route = entry.toRoute<PdfViewerRoute>()
+                        val decoded = NavUriCodec.decode(route.encodedUri)
+                        if (decoded == null) {
+                            LaunchedEffect(Unit) { navController.popBackStack() }
+                        } else {
+                            PdfViewerScreen(
+                                pdfUri = decoded,
+                                viewModel = videoViewModel,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+                    }
+
+                    composable<PlayerRoute>(
+                        deepLinks = listOf(
+                            navDeepLink<PlayerRoute>(basePath = "aether://player")
+                        )
+                    ) { entry ->
+                        val route = entry.toRoute<PlayerRoute>()
+                        val decoded = NavUriCodec.decode(route.encodedUri)
+                        if (decoded == null) {
+                            LaunchedEffect(Unit) { navController.popBackStack() }
+                        } else {
+                            PlayerScreen(
+                                videoUri = decoded,
+                                startPosition = route.startPosition,
+                                videoViewModel = videoViewModel,
+                                onOpenShots = ::openShots,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+                    }
+
+                    composable<VideoShotsRoute> { entry ->
+                        val route = entry.toRoute<VideoShotsRoute>()
+                        val decoded = NavUriCodec.decode(route.encodedUri)
+                        if (decoded == null) {
+                            LaunchedEffect(Unit) { navController.popBackStack() }
+                        } else {
+                            VideoShotsScreen(
+                                videoUri = decoded,
+                                viewModel = videoViewModel,
+                                onJumpToTimestamp = { ts ->
+                                    openPlayer(decoded, ts, replaceExistingPlayer = true)
+                                },
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+                    }
+
+                    composable<SettingsRoute> {
                         SettingsScreen()
                     }
                 }
+            }
+        }
+    }
 }

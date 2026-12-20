@@ -1,434 +1,649 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.SmartToy
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.BookmarkAdd
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.data.GeminiApiClient
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.collect
+import coil.compose.AsyncImage
+import com.example.data.AiChatMessageEntity
+import com.example.ui.theme.MonoTabularSmall
+import java.io.File
 
-data class ChatMessage(val text: String, val isUser: Boolean)
+private val QuickTutorPrompts = listOf(
+    "Pearls" to "Give 5 high-yield NEET PG clinical pearls for this topic.",
+    "3 MCQs" to "Create 3 exam-style NEET PG MCQs with short explanations for this topic.",
+    "Mnemonic" to "Give a concise, memorable medical mnemonic for this concept.",
+    "Diff Dx" to "Summarize the key differential diagnoses and distinguishing findings in a compact comparison."
+)
 
 @Composable
-fun TypingIndicator() {
-    var step by remember { mutableStateOf(0) }
-    LaunchedEffect(Unit) {
-        while(true) {
-            kotlinx.coroutines.delay(300)
-            step = (step + 1) % 4
+fun AiChatPanel(
+    messages: List<AiChatMessageEntity>,
+    lectureTitle: String,
+    isStreaming: Boolean,
+    isCapturingFrame: Boolean,
+    hasSplitPdf: Boolean,
+    pendingAttachmentPath: String?,
+    pendingAttachmentLabel: String?,
+    onSend: (String) -> Unit,
+    onAttachVideoFrame: () -> Unit,
+    onAttachPdfPage: () -> Unit,
+    onClearAttachment: () -> Unit,
+    onSeekToTimestamp: (Long) -> Unit,
+    onSaveNote: (content: String, timestampMs: Long) -> Unit,
+    onClearChat: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var inputText by remember { mutableStateOf("") }
+    var showClearConfirm by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val density = LocalDensity.current
+
+    LaunchedEffect(messages.size, messages.lastOrNull()?.content?.length) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.lastIndex)
         }
     }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-    ) {
-        Text(
-            text = "Tutor is writing",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-            fontSize = 12.sp
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isLandscape = maxWidth > maxHeight
+        val maxWidthDp = maxWidth.value
+        var landscapeWidthDp by remember { mutableFloatStateOf(360f) }
+        val clampedWidth = landscapeWidthDp.coerceIn(280f, (maxWidthDp * 0.54f).coerceAtLeast(280f))
+
+        val panelShape = if (isLandscape) {
+            RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp)
+        } else {
+            RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
+        }
+
+        val panelModifier = if (isLandscape) {
+            Modifier
+                .align(Alignment.CenterEnd)
+                .width(clampedWidth.dp)
+                .fillMaxHeight()
+        } else {
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .fillMaxHeight(0.68f)
+        }
+
+        Surface(
+            shape = panelShape,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            tonalElevation = 4.dp,
+            shadowElevation = 12.dp,
+            modifier = panelModifier
+                .imePadding()
+                .testTag("ai_chat_panel")
+        ) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                // Resize edge in landscape
+                if (isLandscape) {
+                    Box(
+                        modifier = Modifier
+                            .width(12.dp)
+                            .fillMaxHeight()
+                            .pointerInput(maxWidthDp) {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    val deltaDp = with(density) { dragAmount.x.toDp().value }
+                                    landscapeWidthDp = (landscapeWidthDp - deltaDp)
+                                        .coerceIn(280f, (maxWidthDp * 0.54f).coerceAtLeast(280f))
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(3.dp)
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(MaterialTheme.colorScheme.outline)
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .then(if (isLandscape) Modifier.statusBarsPadding() else Modifier)
+                        .navigationBarsPadding()
+                ) {
+                    // Header
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Study Tutor",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (lectureTitle.isNotBlank()) {
+                                Text(
+                                    text = lectureTitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        if (messages.isNotEmpty()) {
+                            IconButton(
+                                onClick = { showClearConfirm = true },
+                                modifier = Modifier.testTag("ai_clear_chat_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteSweep,
+                                    contentDescription = "Clear conversation",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("ai_close_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Close tutor",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    // Messages list
+                    if (messages.isEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .padding(20.dp),
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = "Ask about this lecture",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Questions and answers are saved to this lecture with timestamps. Attach the current video frame or PDF page for diagram questions.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                QuickTutorPrompts.forEach { (label, fullPrompt) ->
+                                    Surface(
+                                        onClick = { onSend(fullPrompt) },
+                                        enabled = !isStreaming,
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            state = listState,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            items(messages, key = { it.id }) { msg ->
+                                AiMessageBubble(
+                                    message = msg,
+                                    isStreamingThis = isStreaming && msg.id == messages.lastOrNull()?.id && !msg.isUser,
+                                    onSeekToTimestamp = onSeekToTimestamp,
+                                    onSaveNote = { onSaveNote(msg.content, msg.timestampMs) }
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    // Frame Vision + Quick actions strip
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        // Pending attachment preview pill
+                        if (pendingAttachmentPath != null) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AsyncImage(
+                                        model = File(pendingAttachmentPath),
+                                        contentDescription = "Attached study frame",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(width = 52.dp, height = 34.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = pendingAttachmentLabel ?: "Attached image",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = onClearAttachment,
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Close,
+                                            contentDescription = "Remove attachment",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Attachment chips row
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AttachmentChip(
+                                icon = Icons.Outlined.PhotoCamera,
+                                label = if (isCapturingFrame) "Capturing..." else "Video frame",
+                                enabled = !isCapturingFrame && !isStreaming,
+                                onClick = onAttachVideoFrame,
+                                tag = "ai_attach_video_frame"
+                            )
+                            if (hasSplitPdf) {
+                                AttachmentChip(
+                                    icon = Icons.Outlined.Description,
+                                    label = "PDF page",
+                                    enabled = !isCapturingFrame && !isStreaming,
+                                    onClick = onAttachPdfPage,
+                                    tag = "ai_attach_pdf_page"
+                                )
+                            }
+                            if (messages.isNotEmpty()) {
+                                QuickTutorPrompts.forEach { (label, fullPrompt) ->
+                                    Surface(
+                                        onClick = { onSend(fullPrompt) },
+                                        enabled = !isStreaming,
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Composer
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = inputText,
+                                onValueChange = { inputText = it },
+                                placeholder = {
+                                    Text(
+                                        text = if (pendingAttachmentPath != null) {
+                                            "Ask about this image..."
+                                        } else {
+                                            "Ask a medical question..."
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                },
+                                maxLines = 3,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                keyboardActions = KeyboardActions(
+                                    onSend = {
+                                        val prompt = inputText.trim()
+                                        if (prompt.isNotEmpty() && !isStreaming) {
+                                            onSend(prompt)
+                                            inputText = ""
+                                        }
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("ai_prompt_input")
+                            )
+
+                            Surface(
+                                onClick = {
+                                    val prompt = inputText.trim()
+                                    if (prompt.isNotEmpty() && !isStreaming) {
+                                        onSend(prompt)
+                                        inputText = ""
+                                    }
+                                },
+                                enabled = inputText.trim().isNotEmpty() && !isStreaming,
+                                shape = CircleShape,
+                                color = if (inputText.trim().isNotEmpty() && !isStreaming) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("ai_send_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (isStreaming) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(20.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                                            contentDescription = "Send question",
+                                            tint = if (inputText.trim().isNotEmpty()) {
+                                                MaterialTheme.colorScheme.onPrimary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            title = { Text("Clear lecture chat?") },
+            text = { Text("This deletes the saved AI conversation for this lecture.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearConfirm = false
+                        onClearChat()
+                    }
+                ) {
+                    Text("Clear", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
         )
-        Spacer(modifier = Modifier.width(2.dp))
-        repeat(3) { index ->
-            val alpha = if (step == index + 1 || (step == 0 && index == 2)) 1.0f else 0.3f
-            Box(
-                modifier = Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = alpha))
+    }
+}
+
+@Composable
+private fun AttachmentChip(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    tag: String
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+        modifier = Modifier.testTag(tag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface
             )
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AiChatSidebar(
-    modifier: Modifier = Modifier,
-    videoContextProvider: () -> String,
-    apiKey: String,
-    geminiModel: String = "models/gemini-3.5-flash-lite",
-    customSystemPrompt: String = "",
-    onSaveResponseAsNote: (String) -> Unit = {},
-    onClose: () -> Unit
+private fun AiMessageBubble(
+    message: AiChatMessageEntity,
+    isStreamingThis: Boolean,
+    onSeekToTimestamp: (Long) -> Unit,
+    onSaveNote: () -> Unit
 ) {
-    var messages by remember { mutableStateOf(listOf(
-        ChatMessage("Hello! Ask me any questions or clear your doubts regarding this MBBS medical video.", false)
-    )) }
-    var input by remember { mutableStateOf("") }
-    var isLoading by remember { mutableStateOf(false) }
-    val coroutineScope = rememberCoroutineScope()
-    val listState = rememberLazyListState()
-    var userSentMessage by remember { mutableStateOf(false) }
-
-    // Auto Scroll to bottom upon updates
-    LaunchedEffect(messages, isLoading) {
-        if (messages.isNotEmpty()) {
-            val isAtBottom = if (listState.layoutInfo.visibleItemsInfo.isNotEmpty()) {
-                val lastVisibleItem = listState.layoutInfo.visibleItemsInfo.last()
-                lastVisibleItem.index >= listState.layoutInfo.totalItemsCount - 2
-            } else {
-                true
-            }
-            if (isAtBottom || userSentMessage) {
-                listState.animateScrollToItem(messages.size - 1)
-                userSentMessage = false
-            }
-        }
-    }
-
-    Surface(
-        modifier = modifier.fillMaxHeight(),
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp),
-        shadowElevation = 8.dp
-    ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Header
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color.Transparent)
-                    .padding(horizontal = 20.dp, vertical = 18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.SmartToy,
-                            contentDescription = "AI",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Column {
-                        Text(
-                            text = "Aether Assistant",
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 16.sp,
-                            letterSpacing = 0.3.sp
-                        )
-                        Text(
-                            text = "Play-Along Classroom Tutor",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Light,
-                            letterSpacing = 0.2.sp
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = onClose,
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                ) {
-                    Icon(Icons.Default.Close, contentDescription = "Close", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                }
-            }
-            
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            // Chat History
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 16.dp),
-                contentPadding = PaddingValues(vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                items(messages) { message ->
-                    ChatBubble(
-                        message = message,
-                        onSaveMessage = if (!message.isUser && message.text.isNotBlank() && !message.text.startsWith("Hello!")) {
-                            { onSaveResponseAsNote(message.text) }
-                        } else null
-                    )
-                }
-                
-                if (isLoading) {
-                    item {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 6.dp),
-                            horizontalArrangement = Arrangement.Start,
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.SmartToy,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Box(
-                                modifier = Modifier
-                                    .clip(
-                                        RoundedCornerShape(
-                                            topStart = 18.dp,
-                                            topEnd = 18.dp,
-                                            bottomStart = 4.dp,
-                                            bottomEnd = 18.dp
-                                        )
-                                    )
-                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
-                                    .border(
-                                        width = 0.5.dp,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f),
-                                        shape = RoundedCornerShape(
-                                            topStart = 18.dp,
-                                            topEnd = 18.dp,
-                                            bottomStart = 4.dp,
-                                            bottomEnd = 18.dp
-                                        )
-                                    )
-                                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                            ) {
-                                TypingIndicator()
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Input Area
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface)
-                    .padding(horizontal = 20.dp, vertical = 16.dp)
-                    .padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    modifier = Modifier.weight(1f),
-                    placeholder = { Text("Ask your medical tutor...", fontSize = 14.sp) },
-                    shape = RoundedCornerShape(24.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f),
-                        cursorColor = MaterialTheme.colorScheme.primary
-                    ),
-                    textStyle = TextStyle(fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Normal),
-                    maxLines = 4
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (input.isNotBlank() && !isLoading) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                        )
-                        .clickable(enabled = input.isNotBlank() && !isLoading) {
-                            val userMsg = input
-                            input = ""
-                            val currentHistory = messages + ChatMessage(userMsg, true)
-                            messages = currentHistory
-                            isLoading = true
-                            userSentMessage = true
-                            
-                            coroutineScope.launch {
-                                val historyList = currentHistory.map { Pair(it.text, it.isUser) }
-                                var assistantReply = ""
-                                val updatedMessagesWithAssistant = currentHistory + ChatMessage("", false)
-                                messages = updatedMessagesWithAssistant
-                                
-                                try {
-                                    GeminiApiClient.chatWithGeminiStream(
-                                        history = historyList,
-                                        contextText = videoContextProvider(),
-                                        apiKey = apiKey,
-                                        modelName = geminiModel,
-                                        customSystemPrompt = customSystemPrompt
-                                    ).collect { chunk ->
-                                        isLoading = false
-                                        assistantReply += chunk
-                                        messages = updatedMessagesWithAssistant.dropLast(1) + ChatMessage(assistantReply, false)
-                                    }
-                                } catch (e: Exception) {
-                                    if (assistantReply.isEmpty()) {
-                                        assistantReply = "Error: Failed to stream response. ${e.localizedMessage}"
-                                    } else {
-                                        assistantReply += "\n\n[Stream Interrupted: ${e.localizedMessage}]"
-                                    }
-                                    messages = updatedMessagesWithAssistant.dropLast(1) + ChatMessage(assistantReply, false)
-                                } finally {
-                                    if (assistantReply.isEmpty()) {
-                                        assistantReply = "Error: Got empty stream content. Please verify your Gemini API key in settings."
-                                        messages = updatedMessagesWithAssistant.dropLast(1) + ChatMessage(assistantReply, false)
-                                    }
-                                    isLoading = false
-                                }
-                            }
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Send,
-                        contentDescription = "Send",
-                        tint = if (input.isNotBlank() && !isLoading) MaterialTheme.colorScheme.onPrimary
-                               else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun ChatBubble(
-    message: ChatMessage,
-    onSaveMessage: (() -> Unit)? = null
-) {
+    val isUser = message.isUser
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 6.dp),
-        horizontalArrangement = if (message.isUser) Arrangement.End else Arrangement.Start,
-        verticalAlignment = Alignment.Top
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
     ) {
-        if (message.isUser) {
-            Spacer(modifier = Modifier.weight(0.15f))
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.SmartToy,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-            Spacer(modifier = Modifier.width(10.dp))
-        }
-        
-        val primaryColor = MaterialTheme.colorScheme.primary
-        Box(
-            modifier = Modifier
-                .weight(0.85f, fill = false)
-                .clip(
-                    RoundedCornerShape(
-                        topStart = 18.dp,
-                        topEnd = 18.dp,
-                        bottomStart = if (message.isUser) 18.dp else 4.dp,
-                        bottomEnd = if (message.isUser) 4.dp else 18.dp
-                    )
-                )
-                .background(
-                    if (message.isUser) MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)
-                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                )
-                .border(
-                    width = 0.5.dp,
-                    color = if (message.isUser) Color.Transparent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f),
-                    shape = RoundedCornerShape(
-                        topStart = 18.dp,
-                        topEnd = 18.dp,
-                        bottomStart = if (message.isUser) 18.dp else 4.dp,
-                        bottomEnd = if (message.isUser) 4.dp else 18.dp
-                    )
-                )
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+        Surface(
+            shape = RoundedCornerShape(
+                topStart = 14.dp,
+                topEnd = 14.dp,
+                bottomStart = if (isUser) 14.dp else 4.dp,
+                bottomEnd = if (isUser) 4.dp else 14.dp
+            ),
+            color = if (isUser) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant
+            },
+            modifier = Modifier.widthIn(max = 320.dp)
         ) {
-            Column {
-                val textColor = if (message.isUser) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f)
-                val blocks = parseMarkdownBlocks(message.text)
-                blocks.forEach { block ->
-                    when (block) {
-                        is TextBlock -> {
-                            Text(
-                                text = parseMarkdown(block.content, primaryColor),
-                                color = textColor,
-                                fontSize = 14.sp,
-                                lineHeight = 22.sp,
-                                letterSpacing = 0.3.sp
-                            )
-                        }
-                        is TableBlock -> {
-                            MarkdownTable(block.rows, message.isUser)
-                        }
-                    }
-                }
-                if (onSaveMessage != null) {
+            Column(modifier = Modifier.padding(12.dp)) {
+                if (message.attachedImagePath != null) {
+                    AsyncImage(
+                        model = File(message.attachedImagePath),
+                        contentDescription = "Attached study frame",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(120.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                    )
                     Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        TextButton(
-                            onClick = onSaveMessage,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                            modifier = Modifier.height(28.dp)
+                }
+
+                if (message.content.isBlank() && isStreamingThis) {
+                    Text(
+                        text = "Thinking...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Text(
+                        text = if (isUser) AnnotatedString(message.content) else parseMarkdown(message.content),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (isUser) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        }
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = formatDuration(message.timestampMs),
+                        style = MonoTabularSmall,
+                        color = if (isUser) {
+                            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .clickable { onSeekToTimestamp(message.timestampMs) }
+                            .padding(vertical = 2.dp)
+                    )
+
+                    if (!isUser && message.content.isNotBlank() && !isStreamingThis) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(onClick = onSaveNote)
+                                .padding(horizontal = 6.dp, vertical = 3.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Bookmark,
-                                contentDescription = "Save key points",
-                                modifier = Modifier.size(14.dp),
-                                tint = MaterialTheme.colorScheme.primary
+                                imageVector = Icons.Outlined.BookmarkAdd,
+                                contentDescription = "Save as lecture note",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                "Save to reference",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                text = "Save note",
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
@@ -436,277 +651,91 @@ fun ChatBubble(
                 }
             }
         }
+    }
+}
 
-        if (message.isUser) {
-            Spacer(modifier = Modifier.width(10.dp))
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Person,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                    modifier = Modifier.size(16.dp)
-                )
+fun cleanMathNotation(raw: String): String {
+    return raw
+        .replace("$", "")
+        .replace("\\rightarrow", "→")
+        .replace("\\leftarrow", "←")
+        .replace("\\uparrow", "↑")
+        .replace("\\downarrow", "↓")
+        .replace("\\geq", "≥")
+        .replace("\\leq", "≤")
+        .replace("\\pm", "±")
+        .replace("\\times", "×")
+        .replace("\\mu", "μ")
+        .replace("\\alpha", "α")
+        .replace("\\beta", "β")
+        .replace("\\gamma", "γ")
+        .replace("\\Delta", "Δ")
+}
+
+fun parseMarkdown(raw: String): AnnotatedString {
+    val cleaned = cleanMathNotation(raw)
+    return buildAnnotatedString {
+        val lines = cleaned.lines()
+        lines.forEachIndexed { lineIdx, line ->
+            val trimmed = line.trimStart()
+            when {
+                trimmed.startsWith("### ") -> {
+                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
+                        appendInlineFormatted(trimmed.removePrefix("### "))
+                    }
+                }
+                trimmed.startsWith("## ") -> {
+                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                        appendInlineFormatted(trimmed.removePrefix("## "))
+                    }
+                }
+                trimmed.startsWith("# ") -> {
+                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                        appendInlineFormatted(trimmed.removePrefix("# "))
+                    }
+                }
+                trimmed.startsWith("- ") || trimmed.startsWith("* ") -> {
+                    append("• ")
+                    appendInlineFormatted(trimmed.drop(2))
+                }
+                else -> appendInlineFormatted(line)
             }
-            Spacer(modifier = Modifier.weight(0.15f))
-        } else {
-            Spacer(modifier = Modifier.weight(0.15f))
+            if (lineIdx < lines.lastIndex) append('\n')
         }
     }
 }
 
-fun cleanMathNotation(input: String): String {
-    var cleaned = input
-    cleaned = cleaned.replace(Regex("\\$([KNaCaMg]+)\\^\\+\\$"), "$1⁺")
-    cleaned = cleaned.replace(Regex("\\$([KNaCaMg]+)\\^\\+\\+\\$"), "$1²⁺")
-    cleaned = cleaned.replace(Regex("\\$([KNaCaMg]+)\\^\\-\\s*\\$"), "$1⁻")
-    cleaned = cleaned.replace(Regex("\\$([^$]+)\\$")) { match ->
-        var inner = match.groupValues[1]
-        inner = inner.replace("^{+}", "⁺")
-        inner = inner.replace("^-", "⁻")
-        inner = inner.replace("^2+", "²⁺")
-        inner = inner.replace("^2-", "²⁻")
-        inner = inner.replace("{", "").replace("}", "")
-        inner = inner.replace("\\", "")
-        inner
-    }
-    return cleaned
-}
-
-fun parseMarkdown(text: String, primaryColor: Color): AnnotatedString {
-    val cleanedText = cleanMathNotation(text)
-    return buildAnnotatedString {
-        val lines = cleanedText.split("\n")
-        lines.forEachIndexed { index, line ->
-            var trimmedLine = line
-            var isHeader = false
-            var headerLevel = 0
-            
-            if (line.startsWith("#")) {
-                val match = Regex("^(#+)\\s+(.*)$").find(line)
-                if (match != null) {
-                    headerLevel = match.groupValues[1].length
-                    trimmedLine = match.groupValues[2]
-                    isHeader = true
-                }
-            }
-            
-            var isBullet = false
-            if (!isHeader && (trimmedLine.startsWith("* ") || trimmedLine.startsWith("- "))) {
-                isBullet = true
-                trimmedLine = trimmedLine.substring(2)
-            }
-            
-            if (isHeader) {
-                val scale = when (headerLevel) {
-                    1 -> 1.3f
-                    2 -> 1.2f
-                    else -> 1.1f
-                }
-                pushStyle(
-                    SpanStyle(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = (14 * scale).sp
-                    )
-                )
-            } else if (isBullet) {
-                append("• ")
-            }
-            
-            var i = 0
-            val lineLen = trimmedLine.length
-            while (i < lineLen) {
-                if (i + 1 < lineLen && trimmedLine[i] == '*' && trimmedLine[i + 1] == '*') {
-                    val endOfBold = trimmedLine.indexOf("**", i + 2)
-                    if (endOfBold != -1) {
-                        pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
-                        append(trimmedLine.substring(i + 2, endOfBold))
-                        pop()
-                        i = endOfBold + 2
-                    } else {
-                        append("**")
-                        i += 2
+private fun AnnotatedString.Builder.appendInlineFormatted(text: String) {
+    var i = 0
+    while (i < text.length) {
+        when {
+            text.startsWith("**", i) -> {
+                val end = text.indexOf("**", i + 2)
+                if (end > i + 2) {
+                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
+                        append(text.substring(i + 2, end))
                     }
-                } else if (trimmedLine[i] == '*') {
-                    val endOfItalic = trimmedLine.indexOf('*', i + 1)
-                    if (endOfItalic != -1 && endOfItalic != i + 1) {
-                        pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
-                        append(trimmedLine.substring(i + 1, endOfItalic))
-                        pop()
-                        i = endOfItalic + 1
-                    } else {
-                        append("*")
-                        i += 1
-                    }
-                } else if (trimmedLine[i] == '`') {
-                    val endOfCode = trimmedLine.indexOf('`', i + 1)
-                    if (endOfCode != -1 && endOfCode != i + 1) {
-                        pushStyle(
-                            SpanStyle(
-                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                                background = Color(0x26D4AF37), // subtle gold container shadow for code pieces
-                                color = primaryColor,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 13.sp
-                            )
-                        )
-                        append(trimmedLine.substring(i + 1, endOfCode))
-                        pop()
-                        i = endOfCode + 1
-                    } else {
-                        append("`")
-                        i += 1
-                    }
+                    i = end + 2
                 } else {
-                    append(trimmedLine[i])
+                    append(text[i])
                     i++
                 }
             }
-            
-            if (isHeader) {
-                pop()
-            }
-            
-            if (index < lines.size - 1) {
-                append("\n")
-            }
-        }
-    }
-}
-
-sealed class MarkdownBlock
-data class TextBlock(val content: String) : MarkdownBlock()
-data class TableBlock(val rows: List<String>) : MarkdownBlock()
-
-fun parseMarkdownBlocks(text: String): List<MarkdownBlock> {
-    val lines = text.split("\n")
-    val blocks = mutableListOf<MarkdownBlock>()
-    
-    val currentText = StringBuilder()
-    val tableLines = mutableListOf<String>()
-    var inCodeBlock = false
-    
-    fun flushText() {
-        if (currentText.isNotEmpty()) {
-            blocks.add(TextBlock(currentText.toString()))
-            currentText.clear()
-        }
-    }
-    
-    fun processTableBuffer() {
-        if (tableLines.isEmpty()) return
-        val isRealTable = tableLines.size > 1 && tableLines.any { row ->
-            val cells = row.trim().removePrefix("|").removeSuffix("|").split("|")
-            cells.isNotEmpty() && cells.all { cell -> 
-                cell.isNotEmpty() && cell.all { ch -> ch == '-' || ch == ':' || ch.isWhitespace() } 
-            }
-        }
-        if (isRealTable) {
-            flushText()
-            blocks.add(TableBlock(tableLines.toList()))
-        } else {
-            tableLines.forEach { l ->
-                if (currentText.isNotEmpty()) currentText.append("\n")
-                currentText.append(l)
-            }
-        }
-        tableLines.clear()
-    }
-    
-    for (line in lines) {
-        val trimmed = line.trim()
-        if (trimmed.startsWith("```")) {
-            inCodeBlock = !inCodeBlock
-            processTableBuffer()
-            if (currentText.isNotEmpty()) currentText.append("\n")
-            currentText.append(line)
-        } else if (inCodeBlock) {
-            if (currentText.isNotEmpty()) currentText.append("\n")
-            currentText.append(line)
-        } else if (trimmed.contains("|")) {
-            tableLines.add(line)
-        } else {
-            processTableBuffer()
-            if (currentText.isNotEmpty() || line.isNotEmpty()) {
-                if (currentText.isNotEmpty()) currentText.append("\n")
-                currentText.append(line)
-            }
-        }
-    }
-    processTableBuffer()
-    flushText()
-    
-    return blocks
-}
-
-@Composable
-fun MarkdownTable(lines: List<String>, isUser: Boolean) {
-    val tableData = lines.mapNotNull { line ->
-        val trimmed = line.trim()
-        val content = if (trimmed.startsWith("|") && trimmed.endsWith("|")) {
-            trimmed.substring(1, trimmed.length - 1)
-        } else {
-            trimmed
-        }
-        val cells = content.split("|").map { it.trim() }
-        
-        val isSeparator = cells.isNotEmpty() && cells.all { cell -> 
-            cell.isNotEmpty() && cell.all { it == '-' || it == ':' || it.isWhitespace() }
-        }
-        if (isSeparator) null else cells
-    }
-
-    if (tableData.isEmpty()) return
-
-    val colCount = tableData.maxOfOrNull { it.size } ?: 0
-    if (colCount == 0) return
-
-    val borderColor = if (isUser) Color.White.copy(alpha = 0.3f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f)
-    val headerBgColor = if (isUser) Color.White.copy(alpha = 0.1f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)
-    val textColor = if (isUser) Color.White else MaterialTheme.colorScheme.onSurface
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp)
-            .border(1.dp, borderColor, RoundedCornerShape(4.dp))
-            .clip(RoundedCornerShape(4.dp))
-    ) {
-        tableData.forEachIndexed { rowIndex, row ->
-            val isHeader = rowIndex == 0
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Min)
-                    .background(if (isHeader) headerBgColor else Color.Transparent)
-            ) {
-                for (colIndex in 0 until colCount) {
-                    val cellText = cleanMathNotation(row.getOrNull(colIndex) ?: "")
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(8.dp),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        Text(
-                            text = cellText,
-                            color = textColor,
-                            fontWeight = if (isHeader) FontWeight.Bold else FontWeight.Normal,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
+            text[i] == '*' -> {
+                val end = text.indexOf('*', i + 1)
+                if (end > i + 1) {
+                    withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
+                        append(text.substring(i + 1, end))
                     }
-                    if (colIndex < colCount - 1) {
-                         Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(borderColor))
-                    }
+                    i = end + 1
+                } else {
+                    append(text[i])
+                    i++
                 }
             }
-            if (rowIndex < tableData.size - 1) {
-                HorizontalDivider(color = borderColor)
+            else -> {
+                append(text[i])
+                i++
             }
         }
     }

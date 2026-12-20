@@ -9,5 +9,6 @@ data class VideoShotEntity(
     val id: Long = 0,
     val videoUri: String,
     val timestamp: Long,
-    val imagePath: String
+    val imagePath: String,
+    val strokesJson: String = "[]"
 )

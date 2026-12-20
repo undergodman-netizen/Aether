@@ -1,97 +1,372 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculatePan
-import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Brush
-import androidx.compose.material.icons.filled.PanTool
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material3.*
-import com.example.ui.components.parseMarkdown
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Draw
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.automirrored.outlined.StickyNote2
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.CompositingStrategy
+import com.example.data.VideoNoteEntity
+import com.example.data.VideoShotEntity
+import com.example.model.AnnotationCommand
 import com.example.model.AnnotationConfig
 import com.example.model.AnnotationTool
+import com.example.model.PointData
+import com.example.model.StrokeData
 import com.example.ui.components.AnnotationToolbar
+import com.example.ui.components.formatDuration
+import com.example.ui.theme.CinemaBorder
+import com.example.ui.theme.CinemaSurface
+import com.example.ui.theme.CinemaTextPrimary
+import com.example.ui.theme.MonoTabularSmall
 import com.example.viewmodel.VideoViewModel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.io.File
-import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.hypot
 
-data class DrawStroke(
-    val color: Color,
-    val strokeWidth: Float,
-    val points: List<Offset>,
-    val blendMode: BlendMode = BlendMode.SrcOver
-)
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VideoShotsScreen(
     videoUri: String,
     viewModel: VideoViewModel,
+    onJumpToTimestamp: (Long) -> Unit,
     onBack: () -> Unit,
-    onShotClick: (Long) -> Unit
+    modifier: Modifier = Modifier
 ) {
-    val shots by viewModel.getShotsForVideo(videoUri).collectAsState(initial = emptyList())
-    val notes by viewModel.getNotesForVideo(videoUri).collectAsState(initial = emptyList())
-    val drawings = remember { mutableStateMapOf<Long, MutableList<DrawStroke>>() }
-    var config by remember { mutableStateOf(AnnotationConfig()) }
-    var showNotesDialog by remember { mutableStateOf(false) }
+    val video by viewModel.observeVideoByUri(videoUri)
+        .collectAsStateWithLifecycle(initialValue = null)
+    val shots by remember(videoUri) { viewModel.getShotsForVideo(videoUri) }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val notes by remember(videoUri) { viewModel.getNotesForVideo(videoUri) }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+
+    var annotationConfig by remember { mutableStateOf(AnnotationConfig()) }
+    val annotationCommands = remember { MutableSharedFlow<AnnotationCommand>(extraBufferCapacity = 8) }
+
+    var showNotesSheet by remember { mutableStateOf(false) }
+    var shotPendingDelete by remember { mutableStateOf<VideoShotEntity?>(null) }
 
     val pagerState = rememberPagerState(pageCount = { shots.size })
-    val currentShot = shots.getOrNull(pagerState.currentPage)
+    val activeShot = shots.getOrNull(pagerState.currentPage)
 
-    androidx.activity.compose.BackHandler {
-        onBack()
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = Color.Black,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(
+                            text = video?.title ?: "Video Shots",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = CinemaTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (shots.isNotEmpty()) {
+                            Text(
+                                text = "Shot ${pagerState.currentPage + 1} of ${shots.size}",
+                                style = MonoTabularSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("shots_back_button")) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back",
+                            tint = CinemaTextPrimary
+                        )
+                    }
+                },
+                actions = {
+                    if (activeShot != null) {
+                        IconButton(
+                            onClick = { showNotesSheet = true },
+                            modifier = Modifier.testTag("shots_notes_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.StickyNote2,
+                                contentDescription = "Lecture notes",
+                                tint = if (notes.isNotEmpty()) MaterialTheme.colorScheme.primary else CinemaTextPrimary
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                annotationConfig = annotationConfig.copy(isEnabled = !annotationConfig.isEnabled)
+                            },
+                            modifier = Modifier.testTag("shots_draw_toggle")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Draw,
+                                contentDescription = if (annotationConfig.isEnabled) "Done drawing" else "Annotate shot",
+                                tint = if (annotationConfig.isEnabled) MaterialTheme.colorScheme.primary else CinemaTextPrimary
+                            )
+                        }
+                        IconButton(
+                            onClick = { shotPendingDelete = activeShot },
+                            modifier = Modifier.testTag("shots_delete_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = "Delete shot",
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = CinemaSurface
+                )
+            )
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            if (shots.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(32.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "No shots captured yet",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = CinemaTextPrimary
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Tap Shot while watching a lecture to save high-yield slides and annotate them here.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                HorizontalPager(
+                    state = pagerState,
+                    userScrollEnabled = !annotationConfig.isEnabled,
+                    key = { index -> shots[index].id },
+                    modifier = Modifier.fillMaxSize()
+                ) { page ->
+                    val shot = shots[page]
+                    AnnotatableShotCanvas(
+                        shot = shot,
+                        config = annotationConfig,
+                        annotationCommands = annotationCommands,
+                        isActivePage = page == pagerState.currentPage,
+                        onStrokesChanged = { json ->
+                            viewModel.updateShotStrokes(shot.id, json)
+                        }
+                    )
+                }
+
+                // Bottom action bar: Jump-to-timestamp pill + AnnotationToolbar when drawing
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (annotationConfig.isEnabled) {
+                        AnnotationToolbar(
+                            config = annotationConfig,
+                            onConfigChange = { annotationConfig = it },
+                            onCommand = { annotationCommands.tryEmit(it) }
+                        )
+                    }
+
+                    activeShot?.let { current ->
+                        Button(
+                            onClick = { onJumpToTimestamp(current.timestamp) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("shot_jump_to_timestamp")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Jump to ${formatDuration(current.timestamp)}",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
-    val currentShotNotes = remember(currentShot, notes) {
-        if (currentShot == null) emptyList()
-        else {
-            notes.filter { note ->
-                kotlin.math.abs(note.timestamp - currentShot.timestamp) <= 10000L
+
+    shotPendingDelete?.let { shot ->
+        AlertDialog(
+            onDismissRequest = { shotPendingDelete = null },
+            title = { Text("Delete this shot?") },
+            text = { Text("The captured frame and its saved annotations will be removed.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.requestDeleteShot(shot)
+                        viewModel.finalizeDeleteShot(shot)
+                        shotPendingDelete = null
+                    }
+                ) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { shotPendingDelete = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showNotesSheet) {
+        ShotLinkedNotesSheet(
+            notes = notes,
+            referenceTimestampMs = activeShot?.timestamp ?: 0L,
+            onJump = { ts ->
+                showNotesSheet = false
+                onJumpToTimestamp(ts)
+            },
+            onDismiss = { showNotesSheet = false }
+        )
+    }
+}
+
+@Composable
+private fun AnnotatableShotCanvas(
+    shot: VideoShotEntity,
+    config: AnnotationConfig,
+    annotationCommands: SharedFlow<AnnotationCommand>,
+    isActivePage: Boolean,
+    onStrokesChanged: (String) -> Unit
+) {
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    val strokes = remember(shot.id) { mutableStateListOf<StrokeData>() }
+    val redoStack = remember(shot.id) { mutableStateListOf<StrokeData>() }
+    var activeStroke by remember(shot.id) { mutableStateOf<StrokeData?>(null) }
+
+    val latestConfig by rememberUpdatedState(config)
+    val latestIsActive by rememberUpdatedState(isActivePage)
+
+    // Load persisted vector strokes from Room entity
+    LaunchedEffect(shot.id) {
+        strokes.clear()
+        redoStack.clear()
+        if (shot.strokesJson.isNotBlank() && shot.strokesJson != "[]") {
+            runCatching {
+                strokes.addAll(Json.decodeFromString<List<StrokeData>>(shot.strokesJson))
+            }
+        }
+    }
+
+    fun persist() {
+        runCatching {
+            onStrokesChanged(Json.encodeToString(strokes.toList()))
+        }
+    }
+
+    LaunchedEffect(annotationCommands, shot.id) {
+        annotationCommands.collect { command ->
+            if (!latestIsActive) return@collect
+            when (command) {
+                AnnotationCommand.Undo -> {
+                    if (strokes.isNotEmpty()) {
+                        redoStack.add(strokes.removeAt(strokes.lastIndex))
+                        persist()
+                    }
+                }
+                AnnotationCommand.Redo -> {
+                    if (redoStack.isNotEmpty()) {
+                        strokes.add(redoStack.removeAt(redoStack.lastIndex))
+                        persist()
+                    }
+                }
+                AnnotationCommand.Clear -> {
+                    if (strokes.isNotEmpty()) {
+                        strokes.clear()
+                        redoStack.clear()
+                        persist()
+                    }
+                }
             }
         }
     }
@@ -99,473 +374,223 @@ fun VideoShotsScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .onSizeChanged { canvasSize = it },
+        contentAlignment = Alignment.Center
     ) {
-        // Fullscreen Content / Pager
-        if (shots.isEmpty()) {
-            Text(
-                "No video shots found.",
-                color = Color.White.copy(alpha = 0.7f),
-                fontSize = 16.sp,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(32.dp)
-            )
-        } else {
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxSize(),
-                userScrollEnabled = !config.isEnabled
-            ) { page ->
-                val shot = shots[page]
-                val shotDrawings = drawings.getOrPut(shot.timestamp) { mutableStateListOf() }
+        AsyncImage(
+            model = File(shot.imagePath),
+            contentDescription = "Video frame captured at ${formatDuration(shot.timestamp)}",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize()
+        )
 
-                var scale by remember { mutableFloatStateOf(1f) }
-                var offsetX by remember { mutableFloatStateOf(0f) }
-                var offsetY by remember { mutableFloatStateOf(0f) }
-                var boxSize by remember { mutableStateOf(IntSize.Zero) }
-                val currentPoints = remember(shot.timestamp) { mutableStateListOf<Offset>() }
-
-                var lastUndoTrigger by remember(config.undoTrigger) { mutableIntStateOf(config.undoTrigger) }
-                var lastRedoTrigger by remember(config.redoTrigger) { mutableIntStateOf(config.redoTrigger) }
-                var lastClearTrigger by remember(config.clearTrigger) { mutableIntStateOf(config.clearTrigger) }
-                var redoDrawings by remember { mutableStateOf<List<DrawStroke>>(emptyList()) }
-
-                LaunchedEffect(config.undoTrigger) {
-                    if (config.undoTrigger > lastUndoTrigger) {
-                        if (shotDrawings.isNotEmpty()) {
-                            val last = shotDrawings.last()
-                            redoDrawings = redoDrawings + last
-                            shotDrawings.removeAt(shotDrawings.lastIndex)
-                        }
-                        lastUndoTrigger = config.undoTrigger
-                    }
-                }
-
-                LaunchedEffect(config.redoTrigger) {
-                    if (config.redoTrigger > lastRedoTrigger) {
-                        if (redoDrawings.isNotEmpty()) {
-                            val next = redoDrawings.last()
-                            redoDrawings = redoDrawings.dropLast(1)
-                            shotDrawings.add(next)
-                        }
-                        lastRedoTrigger = config.redoTrigger
-                    }
-                }
-
-                LaunchedEffect(config.clearTrigger) {
-                    if (config.clearTrigger > lastClearTrigger) {
-                        shotDrawings.clear()
-                        redoDrawings = emptyList()
-                        currentPoints.clear()
-                        lastClearTrigger = config.clearTrigger
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RectangleShape)
-                        .onSizeChanged { boxSize = it }
-                        .pointerInput(config.isEnabled, scale, boxSize, config) {
-                            awaitEachGesture {
-                                awaitFirstDown(requireUnconsumed = false)
-                                do {
-                                    val event = awaitPointerEvent()
-                                    val isMultiTouch = event.changes.size > 1
-                                    if (isMultiTouch) {
-                                        if (currentPoints.isNotEmpty()) {
-                                            val isEraser = config.tool == AnnotationTool.ERASER
-                                            val c = if (isEraser) Color.Transparent else if (config.tool == AnnotationTool.HIGHLIGHTER) config.color.copy(alpha = 0.4f) else config.color
-                                            val mode = if (isEraser) BlendMode.Clear else BlendMode.SrcOver
-                                            shotDrawings.add(DrawStroke(c, config.strokeWidth, currentPoints.toList(), mode))
-                                            redoDrawings = emptyList()
-                                            currentPoints.clear()
-                                        }
-                                        val zoomChange = event.calculateZoom()
-                                        val panChange = event.calculatePan()
-                                        scale = (scale * zoomChange).coerceIn(1f, 5f)
-                                        if (scale > 1f) {
-                                            val maxX = (boxSize.width * (scale - 1)) / 2f
-                                            val maxY = (boxSize.height * (scale - 1)) / 2f
-                                            offsetX = (offsetX + panChange.x).coerceIn(-maxX, maxX)
-                                            offsetY = (offsetY + panChange.y).coerceIn(-maxY, maxY)
-                                        } else {
-                                            offsetX = 0f
-                                            offsetY = 0f
-                                        }
-                                        event.changes.forEach { if (it.positionChanged()) it.consume() }
-                                    } else {
-                                        if (config.isEnabled) {
-                                            val change = event.changes.firstOrNull()
-                                            if (change != null) {
-                                                if (change.pressed) {
-                                                    val adjustedX = (change.position.x - boxSize.width / 2f - offsetX) / scale + boxSize.width / 2f
-                                                    val adjustedY = (change.position.y - boxSize.height / 2f - offsetY) / scale + boxSize.height / 2f
-                                                    val normOffset = Offset(adjustedX / boxSize.width, adjustedY / boxSize.height)
-                                                    currentPoints.add(normOffset)
-                                                    change.consume()
-                                                } else {
-                                                    if (currentPoints.isNotEmpty()) {
-                                                        val isEraser = config.tool == AnnotationTool.ERASER
-                                                        val c = if (isEraser) Color.Transparent else if (config.tool == AnnotationTool.HIGHLIGHTER) config.color.copy(alpha = 0.4f) else config.color
-                                                        val mode = if (isEraser) BlendMode.Clear else BlendMode.SrcOver
-                                                        shotDrawings.add(DrawStroke(c, config.strokeWidth, currentPoints.toList(), mode))
-                                                        redoDrawings = emptyList()
-                                                        currentPoints.clear()
-                                                    }
-                                                }
-                                            }
-                                        } else {
-                                            val zoomChange = event.calculateZoom()
-                                            val panChange = event.calculatePan()
-                                            if (scale > 1f) {
-                                                scale = (scale * zoomChange).coerceIn(1f, 5f)
-                                                val maxX = (boxSize.width * (scale - 1)) / 2f
-                                                val maxY = (boxSize.height * (scale - 1)) / 2f
-                                                offsetX = (offsetX + panChange.x).coerceIn(-maxX, maxX)
-                                                offsetY = (offsetY + panChange.y).coerceIn(-maxY, maxY)
-                                                event.changes.forEach { if (it.positionChanged()) it.consume() }
-                                            }
-                                        }
-                                    }
-                                } while (event.changes.any { it.pressed })
-                            }
-                        }
-                        .pointerInput(config.isEnabled) {
-                            if (!config.isEnabled) {
-                                detectTapGestures(
-                                    onDoubleTap = {
-                                        if (scale > 1f) {
-                                            scale = 1f
-                                            offsetX = 0f
-                                            offsetY = 0f
-                                        } else {
-                                            scale = 2.5f
-                                        }
-                                    },
-                                    onLongPress = {
-                                        onShotClick(shot.timestamp)
-                                    }
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(config.isEnabled, shot.id) {
+                    if (!config.isEnabled) return@pointerInput
+                    detectDragGestures(
+                        onDragStart = { offset ->
+                            if (canvasSize.width == 0 || canvasSize.height == 0) return@detectDragGestures
+                            val cfg = latestConfig
+                            val nx = (offset.x / canvasSize.width).coerceIn(0f, 1f)
+                            val ny = (offset.y / canvasSize.height).coerceIn(0f, 1f)
+                            if (cfg.tool == AnnotationTool.ERASER) {
+                                if (eraseShotStrokesNear(strokes, nx, ny)) {
+                                    redoStack.clear()
+                                    persist()
+                                }
+                            } else {
+                                val drawColor = if (cfg.tool == AnnotationTool.HIGHLIGHTER) {
+                                    cfg.color.copy(alpha = 0.34f)
+                                } else {
+                                    cfg.color
+                                }
+                                activeStroke = StrokeData(
+                                    colorValue = drawColor.value,
+                                    width = cfg.strokeWidth,
+                                    isEraser = false,
+                                    points = listOf(PointData(nx, ny))
                                 )
                             }
                         },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer(
-                                scaleX = scale,
-                                scaleY = scale,
-                                translationX = offsetX,
-                                translationY = offsetY
-                            )
-                    ) {
-                        AsyncImage(
-                            model = File(shot.imagePath),
-                            contentDescription = "Shot at ${formatTime(shot.timestamp)}",
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Fit
-                        )
-                        
-                        Canvas(modifier = Modifier.fillMaxSize().graphicsLayer {
-                            compositingStrategy = CompositingStrategy.Offscreen
-                        }) {
-                            fun drawPoints(pts: List<Offset>, c: Color, w: Float, blend: BlendMode) {
-                                if (pts.isEmpty()) return
-                                val path = Path()
-                                var currentX = pts[0].x * size.width
-                                var currentY = pts[0].y * size.height
-                                path.moveTo(currentX, currentY)
-                                for (i in 1 until pts.size) {
-                                    val pt = pts[i]
-                                    val ptX = pt.x * size.width
-                                    val ptY = pt.y * size.height
-                                    val midX = (currentX + ptX) / 2
-                                    val midY = (currentY + ptY) / 2
-                                    if (i == 1) {
-                                        path.lineTo(midX, midY)
-                                    } else {
-                                        path.quadraticTo(currentX, currentY, midX, midY)
-                                    }
-                                    currentX = ptX
-                                    currentY = ptY
+                        onDrag = { change, _ ->
+                            change.consume()
+                            if (canvasSize.width == 0 || canvasSize.height == 0) return@detectDragGestures
+                            val cfg = latestConfig
+                            val nx = (change.position.x / canvasSize.width).coerceIn(0f, 1f)
+                            val ny = (change.position.y / canvasSize.height).coerceIn(0f, 1f)
+                            if (cfg.tool == AnnotationTool.ERASER) {
+                                if (eraseShotStrokesNear(strokes, nx, ny)) {
+                                    redoStack.clear()
+                                    persist()
                                 }
-                                path.lineTo(currentX, currentY)
-                                drawPath(
-                                    path = path,
-                                    color = c,
-                                    style = Stroke(
-                                        width = w / scale,
-                                        cap = StrokeCap.Round,
-                                        join = StrokeJoin.Round
-                                    ),
-                                    blendMode = blend
-                                )
-                            }
-
-                            shotDrawings.forEach { stroke ->
-                                drawPoints(stroke.points, stroke.color, stroke.strokeWidth, stroke.blendMode)
-                            }
-                            if (currentPoints.isNotEmpty()) {
-                                val isEraser = config.tool == AnnotationTool.ERASER
-                                val c = if (isEraser) Color.Transparent else if (config.tool == AnnotationTool.HIGHLIGHTER) config.color.copy(alpha = 0.4f) else config.color
-                                val mode = if (isEraser) BlendMode.Clear else BlendMode.SrcOver
-                                drawPoints(currentPoints, c, config.strokeWidth, mode)
-                            }
-                        }
-                    }
-
-                    // Long press hint at bottom
-                    AnimatedVisibility(
-                        visible = scale == 1f && !config.isEnabled,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 28.dp),
-                        enter = fadeIn(),
-                        exit = fadeOut()
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = Color.Black.copy(alpha = 0.55f),
-                            border = androidx.compose.foundation.BorderStroke(0.5.dp, Color.White.copy(alpha = 0.15f))
-                        ) {
-                            Text(
-                                "Long press to jump to ${formatTime(shot.timestamp)}",
-                                color = Color.White.copy(alpha = 0.85f),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Top Subtle Glass Controls Overlay
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Black.copy(alpha = 0.75f),
-                            Color.Transparent
-                        )
-                    )
-                )
-                .windowInsetsPadding(WindowInsets.statusBars)
-                .padding(horizontal = 16.dp, vertical = 10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                // Back Button
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.45f))
-                        .border(0.5.dp, Color.White.copy(alpha = 0.15f), CircleShape)
-                        .clickable(onClick = onBack),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                // Centered Shot Counter Pill
-                if (shots.isNotEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(Color.Black.copy(alpha = 0.45f))
-                            .border(0.5.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(20.dp))
-                            .padding(horizontal = 14.dp, vertical = 6.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "${pagerState.currentPage + 1} / ${shots.size}",
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.5.sp
-                        )
-                    }
-                }
-
-                // Drawing Toggle Button
-                if (shots.isNotEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (config.isEnabled) MaterialTheme.colorScheme.primary
-                                else Color.Black.copy(alpha = 0.45f)
-                            )
-                            .border(
-                                0.5.dp,
-                                if (config.isEnabled) Color.Transparent else Color.White.copy(alpha = 0.15f),
-                                CircleShape
-                            )
-                            .clickable { config = config.copy(isEnabled = !config.isEnabled) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (config.isEnabled) Icons.Default.PanTool else Icons.Default.Brush,
-                            contentDescription = "Toggle Annotation",
-                            tint = if (config.isEnabled) MaterialTheme.colorScheme.onPrimary else Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-
-            // Annotation Toolbar when drawing mode is enabled
-            if (config.isEnabled) {
-                Spacer(modifier = Modifier.height(8.dp))
-                AnnotationToolbar(
-                    config = config,
-                    onConfigChange = { config = it }
-                )
-            }
-        }
-
-        // Saved Notes FAB (Bottom Right)
-        AnimatedVisibility(
-            visible = !config.isEnabled && currentShotNotes.isNotEmpty(),
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(20.dp),
-            enter = fadeIn(),
-            exit = fadeOut()
-        ) {
-            FloatingActionButton(
-                onClick = { showNotesDialog = true },
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                shape = CircleShape
-            ) {
-                BadgedBox(
-                    badge = {
-                        Badge {
-                            Text(currentShotNotes.size.toString())
-                        }
-                    }
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Bookmark,
-                        contentDescription = "Saved Notes"
-                    )
-                }
-            }
-        }
-
-        // Notes Dialog
-        if (showNotesDialog && currentShot != null) {
-            AlertDialog(
-                onDismissRequest = { showNotesDialog = false },
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Bookmark,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = "Saved References",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                },
-                text = {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 320.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        items(currentShotNotes) { note ->
-                            Card(
-                                colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "Saved at ${formatTime(note.timestamp)}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        IconButton(
-                                            onClick = { viewModel.deleteNote(note.id) },
-                                            modifier = Modifier.size(24.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Delete,
-                                                contentDescription = "Delete note",
-                                                tint = MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = parseMarkdown(note.noteText, MaterialTheme.colorScheme.primary),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
+                            } else {
+                                activeStroke = activeStroke?.let { cur ->
+                                    cur.copy(points = cur.points + PointData(nx, ny))
                                 }
                             }
+                        },
+                        onDragEnd = {
+                            val done = activeStroke
+                            if (done != null && done.points.isNotEmpty()) {
+                                strokes.add(done)
+                                redoStack.clear()
+                                activeStroke = null
+                                persist()
+                            }
+                        },
+                        onDragCancel = { activeStroke = null }
+                    )
+                }
+        ) {
+            val w = size.width
+            val h = size.height
+            if (w <= 0f || h <= 0f) return@Canvas
+
+            val allStrokes = if (activeStroke != null) strokes + activeStroke!! else strokes
+            allStrokes.forEach { stroke ->
+                if (stroke.isEraser || stroke.points.isEmpty()) return@forEach
+                val color = Color(stroke.colorValue)
+                if (stroke.points.size == 1) {
+                    val p = stroke.points.first()
+                    drawCircle(
+                        color = color,
+                        radius = (stroke.width / 2f).coerceAtLeast(1.5f),
+                        center = Offset(p.x * w, p.y * h)
+                    )
+                } else {
+                    val path = Path().apply {
+                        val first = stroke.points.first()
+                        moveTo(first.x * w, first.y * h)
+                        for (i in 1 until stroke.points.size) {
+                            val pt = stroke.points[i]
+                            lineTo(pt.x * w, pt.y * h)
                         }
                     }
-                },
-                confirmButton = {
-                    TextButton(onClick = { showNotesDialog = false }) {
-                        Text("Close")
-                    }
-                },
-                containerColor = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(24.dp)
-            )
+                    drawPath(
+                        path = path,
+                        color = color,
+                        style = Stroke(
+                            width = stroke.width,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round
+                        )
+                    )
+                }
+            }
         }
     }
 }
 
-private fun formatTime(timeMs: Long): String {
-    val totalSeconds = timeMs / 1000
-    val hours = totalSeconds / 3600
-    val minutes = (totalSeconds % 3600) / 60
-    val seconds = totalSeconds % 60
-    return if (hours > 0) {
-        String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
-    } else {
-        String.format(Locale.US, "%02d:%02d", minutes, seconds)
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ShotLinkedNotesSheet(
+    notes: List<VideoNoteEntity>,
+    referenceTimestampMs: Long,
+    onJump: (Long) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val closestNoteId = remember(notes, referenceTimestampMs) {
+        notes.minByOrNull { abs(it.timestamp - referenceTimestampMs) }?.id
     }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+        ) {
+            Text(
+                text = "Lecture notes (${notes.size})",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+
+            if (notes.isEmpty()) {
+                Text(
+                    text = "No notes saved for this lecture yet.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 16.dp)
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 340.dp),
+                    contentPadding = PaddingValues(bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(notes, key = { it.id }) { note ->
+                        val isNearest = note.id == closestNoteId
+                        Surface(
+                            onClick = { onJump(note.timestamp) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isNearest) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            border = if (isNearest) {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
+                            } else null,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = formatDuration(note.timestamp),
+                                        style = MonoTabularSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    if (isNearest) {
+                                        Text(
+                                            text = "Nearest to this shot",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = note.noteText,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun eraseShotStrokesNear(
+    strokes: MutableList<StrokeData>,
+    normX: Float,
+    normY: Float,
+    threshold: Float = 0.032f
+): Boolean {
+    var removed = false
+    val iterator = strokes.iterator()
+    while (iterator.hasNext()) {
+        val stroke = iterator.next()
+        if (stroke.points.any { hypot((it.x - normX).toDouble(), (it.y - normY).toDouble()) <= threshold }) {
+            iterator.remove()
+            removed = true
+        }
+    }
+    return removed
 }

@@ -1,331 +1,430 @@
 package com.example.ui.screens
 
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Book
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.data.VideoEntity
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.PdfEntity
-import com.example.viewmodel.VideoViewModel
+import com.example.data.StudyPriorityEngine
+import com.example.data.StudySortMode
+import com.example.data.VideoEntity
+import com.example.ui.components.ListVideoCard
+import com.example.ui.components.PdfOptionsBottomSheet
 import com.example.ui.components.PdfRowCard
-import com.example.ui.components.GridVideoCard
-
-import androidx.activity.compose.BackHandler
+import com.example.ui.components.SubjectSelectionBottomSheet
+import com.example.ui.components.VideoOptionsBottomSheet
+import com.example.ui.components.rememberVideoImageLoader
+import com.example.ui.theme.ThemeConfig
+import com.example.viewmodel.LibraryUiEvent
+import com.example.viewmodel.VideoViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SubjectDetailScreen(
-    subject: String,
+    subjectName: String,
     viewModel: VideoViewModel,
+    onVideoClick: (uri: String, startPosition: Long) -> Unit,
+    onPdfClick: (uri: String) -> Unit,
+    onOpenShots: (videoUri: String) -> Unit,
     onBack: () -> Unit,
-    onNavigate: (String) -> Unit = {},
-    onVideoClick: (VideoEntity) -> Unit,
-    onPdfClick: (PdfEntity) -> Unit
+    showBackButton: Boolean = true,
+    modifier: Modifier = Modifier
 ) {
-    BackHandler { onBack() }
-    val videos by viewModel.getVideosBySubject(subject).collectAsState()
-    val pdfs by viewModel.getPdfsBySubject(subject).collectAsState()
     val context = LocalContext.current
-    var selectedTab by remember { mutableStateOf(0) } // 0 = Videos, 1 = PDFs
+    val imageLoader = rememberVideoImageLoader()
+    val snackbarHostState = remember { SnackbarHostState() }
 
-    val launcher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        uri?.let { viewModel.addVideo(context, it, subject) }
+    val videosFlow = remember(subjectName) { viewModel.getVideosForSubject(subjectName) }
+    val pdfsFlow = remember(subjectName) { viewModel.getPdfsForSubject(subjectName) }
+
+    val subjectVideos by videosFlow.collectAsStateWithLifecycle()
+    val subjectPdfs by pdfsFlow.collectAsStateWithLifecycle()
+    val allVideos by viewModel.allVideos.collectAsStateWithLifecycle()
+    val allPdfs by viewModel.allPdfs.collectAsStateWithLifecycle()
+    val weakSubjects by viewModel.weakSubjects.collectAsStateWithLifecycle()
+
+    val isWeak = subjectName in weakSubjects
+    var sortMode by rememberSaveable { mutableStateOf(StudySortMode.PRIORITY) }
+    var showImportMenu by remember { mutableStateOf(false) }
+
+    var activeVideoOptions by remember { mutableStateOf<VideoEntity?>(null) }
+    var activePdfOptions by remember { mutableStateOf<PdfEntity?>(null) }
+    var reassignVideo by remember { mutableStateOf<VideoEntity?>(null) }
+    var reassignPdf by remember { mutableStateOf<PdfEntity?>(null) }
+
+    val customSubjects = remember(allVideos, allPdfs) {
+        (allVideos.map { it.subject } + allPdfs.map { it.subject }).distinct()
     }
 
-    val pdfLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        uri?.let { viewModel.addPdf(context, it, subject) }
-    }
-
-    var videoActionTarget by remember { mutableStateOf<VideoEntity?>(null) }
-
-    if (videoActionTarget != null) {
-        com.example.ui.components.VideoOptionsBottomSheet(
-            video = videoActionTarget!!,
-            onDismiss = { videoActionTarget = null },
-            onUpdateVideo = { updatedVideo ->
-                viewModel.updateVideo(updatedVideo)
-            },
-            onDeleteVideo = { video ->
-                viewModel.deleteVideo(video.id)
-            },
-            onViewVideoShots = { video ->
-                val encodedUri = android.util.Base64.encodeToString(video.uri.toByteArray(java.nio.charset.StandardCharsets.UTF_8), android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP)
-                onNavigate("videoShots/$encodedUri")
-            }
-        )
-    }
-
-    var pdfActionTarget by remember { mutableStateOf<PdfEntity?>(null) }
-    var showPdfRenameDialog by remember { mutableStateOf(false) }
-    var showPdfChangePlaylistDialog by remember { mutableStateOf(false) }
-
-    if (pdfActionTarget != null && !showPdfRenameDialog && !showPdfChangePlaylistDialog) {
-        ModalBottomSheet(onDismissRequest = { pdfActionTarget = null }) {
-            Column(modifier = Modifier.padding(bottom = 32.dp)) {
-                Text(
-                    text = "PDF OPTIONS",
-                    color = MaterialTheme.colorScheme.primary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 2.sp,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth().clickable { showPdfRenameDialog = true }.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Default.Edit, contentDescription = "Rename PDF")
-                    Spacer(Modifier.width(16.dp))
-                    Text("Rename PDF")
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth().clickable { showPdfChangePlaylistDialog = true }.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Default.Book, contentDescription = "Change Playlist")
-                    Spacer(Modifier.width(16.dp))
-                    Text("Change Playlist / Subject")
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth().clickable {
-                        viewModel.deletePdf(pdfActionTarget!!.id)
-                        pdfActionTarget = null
-                    }.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Default.Delete, contentDescription = "Delete PDF", tint = MaterialTheme.colorScheme.error)
-                    Spacer(Modifier.width(16.dp))
-                    Text("Delete PDF", color = MaterialTheme.colorScheme.error)
-                }
-            }
+    val videoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.importVideos(context, uris, subjectName)
         }
     }
 
-    if (showPdfRenameDialog && pdfActionTarget != null) {
-        var newTitle by remember { mutableStateOf(pdfActionTarget!!.title) }
-        AlertDialog(
-            onDismissRequest = { showPdfRenameDialog = false; pdfActionTarget = null },
-            title = { Text("Rename PDF") },
-            text = {
-                OutlinedTextField(
-                    value = newTitle,
-                    onValueChange = { newTitle = it },
-                    label = { Text("Title") }
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.updatePdf(pdfActionTarget!!.copy(title = newTitle))
-                    showPdfRenameDialog = false
-                    pdfActionTarget = null
-                }) {
-                    Text("Save")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showPdfRenameDialog = false; pdfActionTarget = null }) {
-                    Text("Cancel")
-                }
-            }
-        )
+    val pdfPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.importPdfs(context, uris, subjectName)
+        }
     }
 
-    if (showPdfChangePlaylistDialog && pdfActionTarget != null) {
-        var isCustomPlaylist by remember { mutableStateOf(false) }
-        com.example.ui.components.SubjectSelectionBottomSheet(
-            onSubjectSelected = { selectedSubject ->
-                if (selectedSubject == "Create Custom Playlist") {
-                    isCustomPlaylist = true
-                } else {
-                    viewModel.updatePdf(pdfActionTarget!!.copy(subject = selectedSubject))
-                    showPdfChangePlaylistDialog = false
-                    pdfActionTarget = null
+    LaunchedEffect(viewModel) {
+        viewModel.uiEvents.collect { event ->
+            when (event) {
+                is LibraryUiEvent.Message -> {
+                    snackbarHostState.showSnackbar(event.text, duration = SnackbarDuration.Short)
                 }
-            },
-            onDismissRequest = { showPdfChangePlaylistDialog = false; pdfActionTarget = null }
-        )
-
-        if (isCustomPlaylist) {
-            var newSubject by remember { mutableStateOf("") }
-            AlertDialog(
-                onDismissRequest = { showPdfChangePlaylistDialog = false; pdfActionTarget = null },
-                title = { Text("Custom Playlist") },
-                text = {
-                    OutlinedTextField(
-                        value = newSubject,
-                        onValueChange = { newSubject = it },
-                        label = { Text("Playlist Name") }
+                is LibraryUiEvent.VideoDeleted -> {
+                    val res = snackbarHostState.showSnackbar(
+                        message = "Removed \"${event.video.title}\"",
+                        actionLabel = "Undo",
+                        duration = SnackbarDuration.Short
                     )
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        viewModel.updatePdf(pdfActionTarget!!.copy(subject = newSubject))
-                        showPdfChangePlaylistDialog = false
-                        pdfActionTarget = null
-                    }) {
-                        Text("Save")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showPdfChangePlaylistDialog = false; pdfActionTarget = null }) {
-                        Text("Cancel")
-                    }
+                    if (res == SnackbarResult.ActionPerformed) viewModel.restoreVideo(event.video)
+                    else viewModel.finalizeDeleteVideo(event.video)
                 }
-            )
+                is LibraryUiEvent.PdfDeleted -> {
+                    val res = snackbarHostState.showSnackbar(
+                        message = "Removed \"${event.pdf.title}\"",
+                        actionLabel = "Undo",
+                        duration = SnackbarDuration.Short
+                    )
+                    if (res == SnackbarResult.ActionPerformed) viewModel.restorePdf(event.pdf)
+                    else viewModel.finalizeDeletePdf(event.pdf)
+                }
+                is LibraryUiEvent.ShotDeleted -> {
+                    val res = snackbarHostState.showSnackbar(
+                        message = "Shot deleted",
+                        actionLabel = "Undo",
+                        duration = SnackbarDuration.Short
+                    )
+                    if (res == SnackbarResult.ActionPerformed) viewModel.restoreShot(event.shot)
+                    else viewModel.finalizeDeleteShot(event.shot)
+                }
+            }
         }
+    }
+
+    val sortedVideos = remember(subjectVideos, sortMode, weakSubjects) {
+        StudyPriorityEngine.sortVideos(subjectVideos, sortMode, weakSubjects)
+    }
+    val sortedPdfs = remember(subjectPdfs, sortMode, weakSubjects) {
+        StudyPriorityEngine.sortPdfs(subjectPdfs, sortMode, weakSubjects)
     }
 
     Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            Column {
-                TopAppBar(
-                    title = { Text(subject, fontSize = 16.sp, fontWeight = FontWeight.Medium) },
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background
-                    )
-                )
-                
-                TabRow(
-                    selectedTabIndex = selectedTab,
-                    containerColor = MaterialTheme.colorScheme.background,
-                    contentColor = MaterialTheme.colorScheme.primary
-                ) {
-                    Tab(
-                        selected = selectedTab == 0,
-                        onClick = { selectedTab = 0 },
-                        text = { Text("VIDEOS (${videos.size})", fontWeight = FontWeight.Bold) }
-                    )
-                    Tab(
-                        selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
-                        text = { Text("PDF NOTES (${pdfs.size})", fontWeight = FontWeight.Bold) }
-                    )
-                }
-            }
-        },
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    if (selectedTab == 0) {
-                        launcher.launch(arrayOf("video/*"))
-                    } else {
-                        pdfLauncher.launch(arrayOf("application/pdf"))
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(
+                            text = subjectName,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val countLine = "${subjectVideos.size} videos · ${subjectPdfs.size} PDFs"
+                        Text(
+                            text = countLine,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.shadow(16.dp, RoundedCornerShape(16.dp), spotColor = MaterialTheme.colorScheme.primary)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = if (selectedTab == 0) "Add Video to $subject" else "Add PDF to $subject",
-                    modifier = Modifier.size(32.dp)
-                )
-            }
-        },
-        containerColor = MaterialTheme.colorScheme.background
-    ) { padding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
-            if (selectedTab == 0) {
-                if (videos.isEmpty()) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
+                navigationIcon = {
+                    if (showBackButton) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("subject_detail_back")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back"
+                            )
+                        }
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = { viewModel.toggleWeakSubject(subjectName) },
+                        modifier = Modifier.testTag("subject_detail_weak_toggle")
                     ) {
-                        Text(
-                            text = "No videos for $subject.\nTap + to add local tutorials.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyLarge,
-                            textAlign = TextAlign.Center
+                        Icon(
+                            imageVector = if (isWeak) Icons.Rounded.Flag else Icons.Outlined.Flag,
+                            contentDescription = if (isWeak) "Unmark weak subject" else "Mark as weak subject",
+                            tint = if (isWeak) ThemeConfig.accentAmber else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                } else {
-                    LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 160.dp),
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 80.dp, top = 16.dp)
-                    ) {
-                        items(videos) { video ->
-                            GridVideoCard(
-                                video = video,
-                                onClick = { onVideoClick(video) },
-                                onLongClick = { videoActionTarget = video }
+
+                    Box {
+                        IconButton(
+                            onClick = { showImportMenu = true },
+                            modifier = Modifier.testTag("subject_detail_import")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Add,
+                                contentDescription = "Add files to $subjectName",
+                                tint = MaterialTheme.colorScheme.primary
                             )
+                        }
+                        DropdownMenu(
+                            expanded = showImportMenu,
+                            onDismissRequest = { showImportMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Import videos") },
+                                leadingIcon = { Icon(Icons.Outlined.VideoLibrary, contentDescription = null) },
+                                onClick = {
+                                    showImportMenu = false
+                                    videoPicker.launch(arrayOf("video/*"))
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Import PDFs") },
+                                leadingIcon = { Icon(Icons.Outlined.Description, contentDescription = null) },
+                                onClick = {
+                                    showImportMenu = false
+                                    pdfPicker.launch(arrayOf("application/pdf"))
+                                }
+                            )
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                )
+            )
+        }
+    ) { innerPadding ->
+        if (sortedVideos.isEmpty() && sortedPdfs.isEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(horizontal = 32.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "No files in $subjectName",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Add lecture videos or PDF notes directly to this subject.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(18.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = { videoPicker.launch(arrayOf("video/*")) },
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Import videos")
+                    }
+                    OutlinedButton(
+                        onClick = { pdfPicker.launch(arrayOf("application/pdf")) },
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Import PDFs")
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item(key = "sort_bar") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isWeak) "Marked as weak subject" else "Study order",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (isWeak) ThemeConfig.accentAmber else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Surface(
+                            onClick = {
+                                val modes = StudySortMode.entries
+                                sortMode = modes[(sortMode.ordinal + 1) % modes.size]
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.testTag("subject_sort_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Sort,
+                                    contentDescription = "Change sort",
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = sortMode.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                         }
                     }
                 }
-            } else {
-                if (pdfs.isEmpty()) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
+
+                if (sortedVideos.isNotEmpty()) {
+                    item(key = "videos_label") {
                         Text(
-                            text = "No notes for $subject.\nTap + to import professional PDF files.",
+                            text = "Lectures",
+                            style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyLarge,
-                            textAlign = TextAlign.Center
+                            modifier = Modifier.padding(top = 4.dp)
                         )
                     }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        items(pdfs) { pdf ->
-                            PdfRowCard(
-                                pdf = pdf,
-                                onClick = { onPdfClick(pdf) },
-                                onLongClick = { pdfActionTarget = pdf }
-                            )
-                        }
+                    items(sortedVideos, key = { "v_${it.video.id}" }) { item ->
+                        ListVideoCard(
+                            item = item,
+                            imageLoader = imageLoader,
+                            onClick = { onVideoClick(item.video.uri, item.video.lastPlayedPosition) },
+                            onOptionsClick = { activeVideoOptions = item.video }
+                        )
+                    }
+                }
+
+                if (sortedPdfs.isNotEmpty()) {
+                    item(key = "pdfs_label") {
+                        Text(
+                            text = "PDF notes",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                    }
+                    items(sortedPdfs, key = { "p_${it.id}" }) { pdf ->
+                        PdfRowCard(
+                            pdf = pdf,
+                            onClick = { onPdfClick(pdf.uri) },
+                            onOptionsClick = { activePdfOptions = pdf }
+                        )
                     }
                 }
             }
         }
     }
 
+    activeVideoOptions?.let { video ->
+        VideoOptionsBottomSheet(
+            video = video,
+            onDismiss = { activeVideoOptions = null },
+            onTogglePin = { viewModel.togglePinVideo(video) },
+            onToggleCompleted = { viewModel.toggleCompleteVideo(video) },
+            onRename = { newTitle -> viewModel.updateVideo(video.copy(title = newTitle)) },
+            onChangeSubjectClick = { reassignVideo = video },
+            onViewShots = { onOpenShots(video.uri) },
+            onDelete = { viewModel.requestDeleteVideo(video) }
+        )
+    }
+
+    activePdfOptions?.let { pdf ->
+        PdfOptionsBottomSheet(
+            pdf = pdf,
+            onDismiss = { activePdfOptions = null },
+            onTogglePin = { viewModel.togglePinPdf(pdf) },
+            onRename = { newTitle -> viewModel.updatePdf(pdf.copy(title = newTitle)) },
+            onChangeSubjectClick = { reassignPdf = pdf },
+            onDelete = { viewModel.requestDeletePdf(pdf) }
+        )
+    }
+
+    reassignVideo?.let { video ->
+        SubjectSelectionBottomSheet(
+            title = "Move lecture to subject",
+            selectedSubject = video.subject,
+            existingCustomSubjects = customSubjects,
+            onSubjectSelected = { subject ->
+                viewModel.updateVideo(video.copy(subject = subject))
+                reassignVideo = null
+            },
+            onDismiss = { reassignVideo = null }
+        )
+    }
+
+    reassignPdf?.let { pdf ->
+        SubjectSelectionBottomSheet(
+            title = "Move PDF to subject",
+            selectedSubject = pdf.subject,
+            existingCustomSubjects = customSubjects,
+            onSubjectSelected = { subject ->
+                viewModel.updatePdf(pdf.copy(subject = subject))
+                reassignPdf = null
+            },
+            onDismiss = { reassignPdf = null }
+        )
+    }
 }

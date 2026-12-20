@@ -1,83 +1,87 @@
 package com.example.ui.screens
 
-import android.content.Context
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
-import com.example.data.VideoEntity
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.VideoWithStudyStats
+import com.example.ui.components.ListVideoCard
+import com.example.ui.components.rememberVideoImageLoader
 import com.example.viewmodel.VideoViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HistoryScreen(
     viewModel: VideoViewModel,
+    onVideoClick: (uri: String, startPosition: Long) -> Unit,
+    onOpenShots: (videoUri: String) -> Unit,
     onBack: () -> Unit,
-    onVideoClick: (VideoEntity) -> Unit
+    modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    val videos by viewModel.allVideos.collectAsState()
-    val sharedPreferences = remember { context.getSharedPreferences("StudyMemory", Context.MODE_PRIVATE) }
-    
-    var historyList by remember { mutableStateOf(emptyList<VideoEntity>()) }
-    
-    // Read history list dynamically
-    LaunchedEffect(videos) {
-        val historyString = sharedPreferences.getString("history", "") ?: ""
-        val uris = if (historyString.startsWith("[")) {
-            try {
-                val jsonArray = org.json.JSONArray(historyString)
-                List(jsonArray.length()) { jsonArray.getString(it) }
-            } catch (e: Exception) {
-                historyString.split(",").filter { it.isNotEmpty() }
-            }
-        } else {
-            historyString.split(",").filter { it.isNotEmpty() }
-        }
-        val mappedVideos = uris.mapNotNull { uri ->
-            videos.find { it.uri == uri }
-        }
-        historyList = mappedVideos
+    val imageLoader = rememberVideoImageLoader()
+    val historyVideos by viewModel.watchedHistory.collectAsStateWithLifecycle()
+    val videosWithStats by viewModel.videosWithStats.collectAsStateWithLifecycle()
+    var showClearConfirm by remember { mutableStateOf(false) }
+
+    val statsMap = remember(videosWithStats) {
+        videosWithStats.associateBy { it.video.id }
     }
 
     Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("Recent History", fontSize = 16.sp, fontWeight = FontWeight.Medium) },
+                title = { Text("Watch history") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("history_back")) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back"
+                        )
                     }
                 },
                 actions = {
-                    if (historyList.isNotEmpty()) {
-                        IconButton(onClick = {
-                            sharedPreferences.edit().remove("history").apply()
-                            historyList = emptyList()
-                        }) {
-                            Icon(Icons.Default.DeleteOutline, contentDescription = "Clear History", tint = MaterialTheme.colorScheme.error)
+                    if (historyVideos.isNotEmpty()) {
+                        IconButton(
+                            onClick = { showClearConfirm = true },
+                            modifier = Modifier.testTag("history_clear_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteSweep,
+                                contentDescription = "Clear history",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 },
@@ -85,139 +89,77 @@ fun HistoryScreen(
                     containerColor = MaterialTheme.colorScheme.background
                 )
             )
-        },
-        containerColor = MaterialTheme.colorScheme.background
-    ) { padding ->
-        if (historyList.isEmpty()) {
-            Box(
+        }
+    ) { innerPadding ->
+        if (historyVideos.isEmpty()) {
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(padding),
-                contentAlignment = Alignment.Center
+                    .padding(innerPadding)
+                    .padding(32.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                Icon(
+                    imageVector = Icons.Outlined.History,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(36.dp)
+                )
+                Spacer(modifier = Modifier.height(12.dp))
                 Text(
-                    text = "No watched videos yet.\nYour study sessions will appear here.",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
+                    text = "No watch history yet",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Lectures you play will appear here with your saved playback position.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         } else {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(padding),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                    .padding(innerPadding),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(historyList) { video ->
-                    HistoryVideoItem(
-                        video = video,
-                        context = context,
-                        sharedPreferences = sharedPreferences,
-                        onClick = { onVideoClick(video) }
+                items(historyVideos, key = { it.id }) { video ->
+                    val stats = statsMap[video.id] ?: VideoWithStudyStats(video = video)
+                    ListVideoCard(
+                        item = stats,
+                        imageLoader = imageLoader,
+                        onClick = { onVideoClick(video.uri, video.lastPlayedPosition) },
+                        onOptionsClick = { onOpenShots(video.uri) }
                     )
                 }
             }
         }
     }
-}
 
-@Composable
-fun HistoryVideoItem(
-    video: VideoEntity,
-    context: Context,
-    sharedPreferences: android.content.SharedPreferences,
-    onClick: () -> Unit
-) {
-    val savedPosition = remember(video.uri) { sharedPreferences.getLong("video_${video.uri}", 0L) }
-    
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onClick() },
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            title = { Text("Clear watch history?") },
+            text = { Text("This clears the recent watch timestamps without deleting your lectures, shots, or notes.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.clearWatchHistory()
+                        showClearConfirm = false
+                    }
+                ) {
+                    Text("Clear", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
         )
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(width = 110.dp, height = 66.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-            ) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(android.net.Uri.parse(video.uri))
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = video.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.15f))
-                )
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.8f),
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .size(24.dp)
-                )
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = video.title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = video.subject,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                    fontWeight = FontWeight.Normal
-                )
-                
-                if (savedPosition > 0L) {
-                    val progressText = formatPosition(savedPosition)
-                    Text(
-                        text = "Paused at $progressText",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-        }
-    }
-}
-
-private fun formatPosition(millis: Long): String {
-    val hrs = java.util.concurrent.TimeUnit.MILLISECONDS.toHours(millis)
-    val mins = java.util.concurrent.TimeUnit.MILLISECONDS.toMinutes(millis) % 60
-    val secs = java.util.concurrent.TimeUnit.MILLISECONDS.toSeconds(millis) % 60
-    return if (hrs > 0) {
-        String.format("%d:%02d:%02d", hrs, mins, secs)
-    } else {
-        String.format("%02d:%02d", mins, secs)
     }
 }

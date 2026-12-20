@@ -1,191 +1,143 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material3.*
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.data.Constants
-
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.Constants
 import com.example.viewmodel.VideoViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SubjectListScreen(viewModel: VideoViewModel, onBack: () -> Unit, onNavigateToSubject: (String) -> Unit) {
-    val videos by viewModel.allVideos.collectAsState()
-    val dynamicSubjects = videos.map { it.subject }.distinct()
-    val allCombined = (Constants.neetPgSubjects + dynamicSubjects).distinct()
+fun SubjectListScreen(
+    viewModel: VideoViewModel,
+    onSubjectClick: (String) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val videos by viewModel.videosWithStats.collectAsStateWithLifecycle()
+    val pdfs by viewModel.allPdfs.collectAsStateWithLifecycle()
+    val weakSubjects by viewModel.weakSubjects.collectAsStateWithLifecycle()
 
-    val preClinical = listOf("Anatomy", "Physiology", "Biochemistry")
-    val paraClinical = listOf("Pathology", "Pharmacology", "Microbiology", "Forensic Medicine")
+    var filterQuery by rememberSaveable { mutableStateOf("") }
 
-    val preClinicalList = allCombined.filter { it in preClinical }
-    val paraClinicalList = allCombined.filter { it in paraClinical }
-    val clinicalList = allCombined.filter { it !in preClinical && it !in paraClinical }
+    val summaries = remember(videos, pdfs, weakSubjects, filterQuery) {
+        val customSubjects = (videos.map { it.video.subject } + pdfs.map { it.subject })
+            .filter { it.isNotBlank() && it !in Constants.neetPgSubjects }
+            .distinct()
+            .sorted()
+        val allNames = (customSubjects + Constants.neetPgSubjects).distinct()
+
+        allNames
+            .filter { filterQuery.isBlank() || it.contains(filterQuery.trim(), ignoreCase = true) }
+            .map { subject ->
+                val subVideos = videos.filter { it.video.subject == subject }
+                val subPdfs = pdfs.filter { it.subject == subject }
+                SubjectSummary(
+                    name = subject,
+                    videoCount = subVideos.size,
+                    completedVideoCount = subVideos.count { it.isFinished },
+                    pdfCount = subPdfs.size,
+                    isWeak = subject in weakSubjects
+                )
+            }
+            .sortedWith(
+                compareByDescending<SubjectSummary> { it.isWeak }
+                    .thenByDescending { it.totalCount > 0 }
+                    .thenByDescending { it.totalCount }
+            )
+    }
 
     Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { 
-                    Text(
-                        "Subjects & Playlists", 
-                        fontSize = 16.sp, 
-                        fontWeight = FontWeight.Medium,
-                        letterSpacing = 0.5.sp
-                    ) 
-                },
+                title = { Text("Subjects") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("subjects_back_button")) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back"
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background
                 )
             )
-        },
-        containerColor = MaterialTheme.colorScheme.background
-    ) { padding ->
+        }
+    ) { innerPadding ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 40.dp)
+                .padding(innerPadding),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (preClinicalList.isNotEmpty()) {
-                item {
-                    CategoryHeader("Pre-Clinical")
-                }
-                items(preClinicalList) { subject ->
-                    SubjectListItem(
-                        subject = subject,
-                        onClick = { onNavigateToSubject(subject) }
-                    )
-                }
-            }
-
-            if (paraClinicalList.isNotEmpty()) {
-                item {
-                    CategoryHeader("Para-Clinical")
-                }
-                items(paraClinicalList) { subject ->
-                    SubjectListItem(
-                        subject = subject,
-                        onClick = { onNavigateToSubject(subject) }
-                    )
-                }
-            }
-
-            if (clinicalList.isNotEmpty()) {
-                item {
-                    CategoryHeader("Clinical")
-                }
-                items(clinicalList) { subject ->
-                    SubjectListItem(
-                        subject = subject,
-                        onClick = { onNavigateToSubject(subject) }
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun CategoryHeader(title: String) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 12.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(width = 3.dp, height = 12.dp)
-                    .background(
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
-                        shape = RoundedCornerShape(1.dp)
-                    )
-            )
-            Text(
-                text = title.uppercase(),
-                color = MaterialTheme.colorScheme.primary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.5.sp
-            )
-        }
-        HorizontalDivider(
-            modifier = Modifier.padding(top = 8.dp),
-            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.08f)
-        )
-    }
-}
-
-@Composable
-fun SubjectListItem(subject: String, onClick: () -> Unit) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
-            .clickable { onClick() },
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.4f)
-        ),
-        border = androidx.compose.foundation.BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.08f)
-        )
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Box(
+            item(key = "subjects_filter") {
+                OutlinedTextField(
+                    value = filterQuery,
+                    onValueChange = { filterQuery = it },
+                    placeholder = { Text("Filter subjects") },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                    trailingIcon = if (filterQuery.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { filterQuery = "" }) {
+                                Icon(Icons.Outlined.Close, contentDescription = "Clear filter")
+                            }
+                        }
+                    } else null,
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface
+                    ),
                     modifier = Modifier
-                        .size(6.dp)
-                        .background(
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
-                            shape = androidx.compose.foundation.shape.CircleShape
-                        )
-                )
-                Text(
-                    text = subject,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium
+                        .fillMaxWidth()
+                        .padding(bottom = 4.dp)
+                        .testTag("subjects_filter_input")
                 )
             }
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                modifier = Modifier.size(16.dp)
-            )
+
+            items(summaries, key = { it.name }) { summary ->
+                SubjectProgressRow(
+                    summary = summary,
+                    onClick = { onSubjectClick(summary.name) },
+                    onToggleWeak = { viewModel.toggleWeakSubject(summary.name) }
+                )
+            }
         }
     }
 }
