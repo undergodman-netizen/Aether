@@ -1,6 +1,6 @@
 {
   "name": "Aether Video",
-  "description": "A premium, exclusive, hi-tech local video player experience.",
+  "description": "An offline-first NEET PG medical study video player with split-screen PDF annotation, frame shots, and optional client-side Gemini AI tutor.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": []
 }

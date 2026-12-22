@@ -41,6 +41,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
@@ -107,7 +108,8 @@ fun rememberPdfViewportController(): PdfViewportController = remember { PdfViewp
  *  - Smooth focal-point pinch-zoom (1.0x..4.5x), 2D pan, inertial fling, double-tap smart zoom
  *  - Two-tier rendering: instant Base LRU cache (+ prefetch) + cropped High-DPI viewport tiles
  *  - Stylus-first zero-toggle inking (Stylus draws, Finger scrolls/zooms, Eraser tip/button erases)
- *  - Official Android hardware palm rejection (ACTION_CANCEL & API 33+ FLAG_CANCELED rollback)
+ *  - Compose-level palm mitigation: stylus-wins stroke rollback, 280ms post-stylus touch guard,
+ *    multi-touch promotion rollback, and PointerEventType.Exit stroke discard
  *  - Exact reading line preservation across orientation/split-screen resizes and restarts
  */
 @Composable
@@ -119,6 +121,7 @@ fun PdfViewer(
     controller: PdfViewportController = rememberPdfViewportController(),
     initialPageIndex: Int = 0,
     initialScrollOffsetFraction: Float = 0f,
+    isMetadataLoaded: Boolean = true,
     onPageChanged: (currentPageZeroBased: Int, totalPages: Int, offsetFraction: Float) -> Unit = { _, _, _ -> },
     onRendererReady: (PdfRendererState) -> Unit = {},
     modifier: Modifier = Modifier
@@ -183,7 +186,7 @@ fun PdfViewer(
     DisposableEffect(rendererState) {
         onDispose {
             highDpiTiles.clear()
-            scope.launch { rendererState.close() }
+            rendererState.closeAsync()
         }
     }
 
@@ -272,8 +275,10 @@ fun PdfViewer(
     }
 
     // Initial scroll restoration + exact reading position preservation on width/orientation/split changes
-    LaunchedEffect(rendererState.isReady, layout.pages.size, viewportSize.width) {
-        if (!rendererState.isReady || layout.pages.isEmpty() || viewportSize.width <= 0) return@LaunchedEffect
+    LaunchedEffect(rendererState.isReady, isMetadataLoaded, layout.pages.size, viewportSize.width) {
+        if (!rendererState.isReady || !isMetadataLoaded || layout.pages.isEmpty() || viewportSize.width <= 0) {
+            return@LaunchedEffect
+        }
         if (!didApplyInitialScroll) {
             val startPage = initialPageIndex.coerceIn(0, layout.pages.lastIndex)
             val startFrac = initialScrollOffsetFraction.coerceIn(0f, 1f)
@@ -370,8 +375,8 @@ fun PdfViewer(
     }
 
     // Notify caller of reading progress (debounced slightly to keep Room writes smooth)
-    LaunchedEffect(anchorPageIndex, anchorOffsetFraction, rendererState.pageCount) {
-        if (rendererState.pageCount > 0) {
+    LaunchedEffect(didApplyInitialScroll, anchorPageIndex, anchorOffsetFraction, rendererState.pageCount) {
+        if (didApplyInitialScroll && rendererState.pageCount > 0) {
             delay(250L)
             latestOnPageChanged(
                 anchorPageIndex.coerceIn(0, rendererState.pageCount - 1),
@@ -513,6 +518,11 @@ fun PdfViewer(
 
                                     while (true) {
                                         val event = awaitPointerEvent()
+                                        if (event.type == PointerEventType.Exit) {
+                                            activeStroke = null
+                                            activeStrokePage = -1
+                                            return@awaitEachGesture
+                                        }
                                         val pressedChanges = event.changes.filter { it.pressed }
 
                                         // Palm rejection: if a stylus enters while finger was drawing, cancel finger stroke immediately
@@ -641,7 +651,7 @@ fun PdfViewer(
                                     }
 
                                     if (abs(zoomDelta - 1f) > 0.001f || totalDragDist > 2f) {
-                                        highDpiTiles.clear()
+                                        if (highDpiTiles.isNotEmpty()) highDpiTiles.clear()
                                         val oldScale = scale
                                         val newScale = (oldScale * zoomDelta).coerceIn(1f, 4.5f)
                                         val scaleRatio = newScale / oldScale

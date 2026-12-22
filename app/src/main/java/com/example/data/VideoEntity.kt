@@ -2,9 +2,20 @@ package com.example.data
 
 import androidx.room.Embedded
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "videos")
+const val VIDEO_COMPLETION_THRESHOLD = 0.92f
+const val VIDEO_COMPLETION_PERCENT = 92
+
+@Entity(
+    tableName = "videos",
+    indices = [
+        Index(value = ["uri"], unique = true, name = "index_videos_uri"),
+        Index(value = ["subject"], name = "index_videos_subject"),
+        Index(value = ["lastWatchedAt"], name = "index_videos_lastWatchedAt")
+    ]
+)
 data class VideoEntity(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,
     val uri: String,
@@ -32,10 +43,10 @@ data class VideoWithStudyStats(
     val isInProgress: Boolean
         get() = !video.isCompleted &&
             video.lastPlayedPosition > 5_000L &&
-            (video.duration == 0L || progressFraction in 0.02f..0.92f)
+            (video.duration == 0L || (progressFraction >= 0.02f && progressFraction < VIDEO_COMPLETION_THRESHOLD))
 
     val isFinished: Boolean
-        get() = video.isCompleted || (video.duration > 0L && progressFraction > 0.92f)
+        get() = video.isCompleted || (video.duration > 0L && progressFraction >= VIDEO_COMPLETION_THRESHOLD)
 
     val remainingMs: Long
         get() = if (video.duration > 0L) {

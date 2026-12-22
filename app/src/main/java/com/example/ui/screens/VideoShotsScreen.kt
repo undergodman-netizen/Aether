@@ -37,6 +37,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,6 +50,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -66,7 +72,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import coil.compose.AsyncImage
 import com.example.data.VideoNoteEntity
 import com.example.data.VideoShotEntity
@@ -75,17 +84,18 @@ import com.example.model.AnnotationConfig
 import com.example.model.AnnotationTool
 import com.example.model.PointData
 import com.example.model.StrokeData
+import com.example.model.StrokeJson
 import com.example.ui.components.AnnotationToolbar
 import com.example.ui.components.formatDuration
 import com.example.ui.theme.CinemaBorder
 import com.example.ui.theme.CinemaSurface
 import com.example.ui.theme.CinemaTextPrimary
 import com.example.ui.theme.MonoTabularSmall
+import com.example.viewmodel.LibraryUiEvent
 import com.example.viewmodel.VideoViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -111,6 +121,33 @@ fun VideoShotsScreen(
 
     var showNotesSheet by remember { mutableStateOf(false) }
     var shotPendingDelete by remember { mutableStateOf<VideoShotEntity?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    LaunchedEffect(viewModel, lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            viewModel.uiEvents.collect { event ->
+                when (event) {
+                    is LibraryUiEvent.Message -> {
+                        snackbarHostState.showSnackbar(event.text, duration = SnackbarDuration.Short)
+                    }
+                    is LibraryUiEvent.ShotDeleted -> {
+                        val res = snackbarHostState.showSnackbar(
+                            message = "Shot deleted",
+                            actionLabel = "Undo",
+                            duration = SnackbarDuration.Short
+                        )
+                        if (res == SnackbarResult.ActionPerformed) {
+                            viewModel.restoreShot(event.shot)
+                        } else {
+                            viewModel.commitDeleteShot(event.shot.id)
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+        }
+    }
 
     val pagerState = rememberPagerState(pageCount = { shots.size })
     val activeShot = shots.getOrNull(pagerState.currentPage)
@@ -118,6 +155,7 @@ fun VideoShotsScreen(
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = Color.Black,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -283,7 +321,6 @@ fun VideoShotsScreen(
                 TextButton(
                     onClick = {
                         viewModel.requestDeleteShot(shot)
-                        viewModel.finalizeDeleteShot(shot)
                         shotPendingDelete = null
                     }
                 ) {
@@ -320,27 +357,29 @@ private fun AnnotatableShotCanvas(
     onStrokesChanged: (String) -> Unit
 ) {
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    var imageAspectRatio by remember(shot.id) { mutableFloatStateOf(16f / 9f) }
     val strokes = remember(shot.id) { mutableStateListOf<StrokeData>() }
     val redoStack = remember(shot.id) { mutableStateListOf<StrokeData>() }
     var activeStroke by remember(shot.id) { mutableStateOf<StrokeData?>(null) }
 
     val latestConfig by rememberUpdatedState(config)
     val latestIsActive by rememberUpdatedState(isActivePage)
+    val latestAspectRatio by rememberUpdatedState(imageAspectRatio)
 
-    // Load persisted vector strokes from Room entity
+    // Load persisted vector strokes from Room entity using shared StrokeJson
     LaunchedEffect(shot.id) {
         strokes.clear()
         redoStack.clear()
         if (shot.strokesJson.isNotBlank() && shot.strokesJson != "[]") {
             runCatching {
-                strokes.addAll(Json.decodeFromString<List<StrokeData>>(shot.strokesJson))
+                strokes.addAll(StrokeJson.decodeFromString<List<StrokeData>>(shot.strokesJson))
             }
         }
     }
 
     fun persist() {
         runCatching {
-            onStrokesChanged(Json.encodeToString(strokes.toList()))
+            onStrokesChanged(StrokeJson.encodeToString(strokes.toList()))
         }
     }
 
@@ -381,6 +420,14 @@ private fun AnnotatableShotCanvas(
             model = File(shot.imagePath),
             contentDescription = "Video frame captured at ${formatDuration(shot.timestamp)}",
             contentScale = ContentScale.Fit,
+            onSuccess = { state ->
+                val intrinsic = state.painter.intrinsicSize
+                if (intrinsic.width.isFinite() && intrinsic.height.isFinite() &&
+                    intrinsic.width > 0f && intrinsic.height > 0f
+                ) {
+                    imageAspectRatio = intrinsic.width / intrinsic.height
+                }
+            },
             modifier = Modifier.fillMaxSize()
         )
 
@@ -391,10 +438,11 @@ private fun AnnotatableShotCanvas(
                     if (!config.isEnabled) return@pointerInput
                     detectDragGestures(
                         onDragStart = { offset ->
-                            if (canvasSize.width == 0 || canvasSize.height == 0) return@detectDragGestures
+                            val fitRect = computeFitRect(canvasSize, latestAspectRatio)
+                            if (fitRect.width <= 0f || fitRect.height <= 0f) return@detectDragGestures
                             val cfg = latestConfig
-                            val nx = (offset.x / canvasSize.width).coerceIn(0f, 1f)
-                            val ny = (offset.y / canvasSize.height).coerceIn(0f, 1f)
+                            val nx = ((offset.x - fitRect.left) / fitRect.width).coerceIn(0f, 1f)
+                            val ny = ((offset.y - fitRect.top) / fitRect.height).coerceIn(0f, 1f)
                             if (cfg.tool == AnnotationTool.ERASER) {
                                 if (eraseShotStrokesNear(strokes, nx, ny)) {
                                     redoStack.clear()
@@ -410,16 +458,18 @@ private fun AnnotatableShotCanvas(
                                     colorValue = drawColor.value,
                                     width = cfg.strokeWidth,
                                     isEraser = false,
+                                    isHighlighter = cfg.tool == AnnotationTool.HIGHLIGHTER,
                                     points = listOf(PointData(nx, ny))
                                 )
                             }
                         },
                         onDrag = { change, _ ->
                             change.consume()
-                            if (canvasSize.width == 0 || canvasSize.height == 0) return@detectDragGestures
+                            val fitRect = computeFitRect(canvasSize, latestAspectRatio)
+                            if (fitRect.width <= 0f || fitRect.height <= 0f) return@detectDragGestures
                             val cfg = latestConfig
-                            val nx = (change.position.x / canvasSize.width).coerceIn(0f, 1f)
-                            val ny = (change.position.y / canvasSize.height).coerceIn(0f, 1f)
+                            val nx = ((change.position.x - fitRect.left) / fitRect.width).coerceIn(0f, 1f)
+                            val ny = ((change.position.y - fitRect.top) / fitRect.height).coerceIn(0f, 1f)
                             if (cfg.tool == AnnotationTool.ERASER) {
                                 if (eraseShotStrokesNear(strokes, nx, ny)) {
                                     redoStack.clear()
@@ -444,9 +494,11 @@ private fun AnnotatableShotCanvas(
                     )
                 }
         ) {
-            val w = size.width
-            val h = size.height
-            if (w <= 0f || h <= 0f) return@Canvas
+            val fitRect = computeFitRect(
+                IntSize(size.width.toInt(), size.height.toInt()),
+                imageAspectRatio
+            )
+            if (fitRect.width <= 0f || fitRect.height <= 0f) return@Canvas
 
             val allStrokes = if (activeStroke != null) strokes + activeStroke!! else strokes
             allStrokes.forEach { stroke ->
@@ -457,15 +509,24 @@ private fun AnnotatableShotCanvas(
                     drawCircle(
                         color = color,
                         radius = (stroke.width / 2f).coerceAtLeast(1.5f),
-                        center = Offset(p.x * w, p.y * h)
+                        center = Offset(
+                            fitRect.left + p.x * fitRect.width,
+                            fitRect.top + p.y * fitRect.height
+                        )
                     )
                 } else {
                     val path = Path().apply {
                         val first = stroke.points.first()
-                        moveTo(first.x * w, first.y * h)
+                        moveTo(
+                            fitRect.left + first.x * fitRect.width,
+                            fitRect.top + first.y * fitRect.height
+                        )
                         for (i in 1 until stroke.points.size) {
                             val pt = stroke.points[i]
-                            lineTo(pt.x * w, pt.y * h)
+                            lineTo(
+                                fitRect.left + pt.x * fitRect.width,
+                                fitRect.top + pt.y * fitRect.height
+                            )
                         }
                     }
                     drawPath(
@@ -480,6 +541,25 @@ private fun AnnotatableShotCanvas(
                 }
             }
         }
+    }
+}
+
+private fun computeFitRect(canvasSize: IntSize, imageAspectRatio: Float): Rect {
+    val cw = canvasSize.width.toFloat()
+    val ch = canvasSize.height.toFloat()
+    if (cw <= 0f || ch <= 0f) return Rect.Zero
+    val safeRatio = imageAspectRatio.takeIf { it.isFinite() && it > 0.05f } ?: (16f / 9f)
+    val canvasRatio = cw / ch
+    return if (canvasRatio > safeRatio) {
+        val fitH = ch
+        val fitW = fitH * safeRatio
+        val left = (cw - fitW) / 2f
+        Rect(left, 0f, left + fitW, fitH)
+    } else {
+        val fitW = cw
+        val fitH = fitW / safeRatio
+        val top = (ch - fitH) / 2f
+        Rect(0f, top, fitW, top + fitH)
     }
 }
 

@@ -17,6 +17,9 @@ interface VideoNoteDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertNote(note: VideoNoteEntity)
 
+    @Query("UPDATE video_notes SET videoUri = :newUri WHERE videoUri = :oldUri")
+    suspend fun updateVideoUri(oldUri: String, newUri: String)
+
     @Query("DELETE FROM video_notes WHERE id = :noteId")
     suspend fun deleteNote(noteId: Int)
 

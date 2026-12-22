@@ -21,7 +21,7 @@ interface PdfDao {
     @Query("SELECT * FROM pdfs WHERE uri = :uri LIMIT 1")
     fun observePdfByUri(uri: String): Flow<PdfEntity?>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertPdf(pdf: PdfEntity): Long
 
     @Update

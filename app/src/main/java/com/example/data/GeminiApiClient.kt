@@ -2,6 +2,7 @@ package com.example.data
 
 import android.util.Base64
 import com.example.BuildConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -11,6 +12,11 @@ import org.json.JSONObject
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+
+sealed interface GeminiStreamEvent {
+    data class Text(val delta: String) : GeminiStreamEvent
+    data class Error(val message: String) : GeminiStreamEvent
+}
 
 object GeminiApiClient {
 
@@ -44,17 +50,21 @@ object GeminiApiClient {
         modelName: String = DEFAULT_MODEL,
         customSystemPrompt: String = "",
         attachedImageBytes: ByteArray? = null
-    ): Flow<String> = flow {
+    ): Flow<GeminiStreamEvent> = flow {
         val effectiveApiKey = resolveApiKey(apiKey)
         if (effectiveApiKey.isEmpty()) {
-            emit("Gemini API key is missing. Add one in Settings → AI Tutor to use the study assistant.")
+            emit(
+                GeminiStreamEvent.Error(
+                    "Gemini API key is missing. Add one in Settings → AI Tutor to use the study assistant."
+                )
+            )
             return@flow
         }
 
         // Ensure contents always starts on a user turn (drop leading greeting/model turns).
         val validHistory = history.dropWhile { (_, isUser) -> !isUser }
         if (validHistory.isEmpty()) {
-            emit("Enter a question to start.")
+            emit(GeminiStreamEvent.Error("Enter a question to start."))
             return@flow
         }
 
@@ -133,22 +143,23 @@ object GeminiApiClient {
                         if (line.startsWith("data:")) {
                             val jsonStr = line.removePrefix("data:").trim()
                             if (jsonStr.isNotEmpty() && jsonStr != "[DONE]") {
-                                runCatching {
+                                val textParts = runCatching {
                                     val jsonResponse = JSONObject(jsonStr)
                                     val parts = jsonResponse
                                         .optJSONArray("candidates")
                                         ?.optJSONObject(0)
                                         ?.optJSONObject("content")
                                         ?.optJSONArray("parts")
-                                    if (parts != null) {
-                                        for (i in 0 until parts.length()) {
-                                            val textPart = parts.optJSONObject(i)?.optString("text")
-                                            if (!textPart.isNullOrEmpty()) {
-                                                emit(textPart)
+                                    buildList {
+                                        if (parts != null) {
+                                            for (i in 0 until parts.length()) {
+                                                val textPart = parts.optJSONObject(i)?.optString("text")
+                                                if (!textPart.isNullOrEmpty()) add(textPart)
                                             }
                                         }
                                     }
-                                }
+                                }.getOrDefault(emptyList())
+                                textParts.forEach { emit(GeminiStreamEvent.Text(it)) }
                             }
                         }
                     }
@@ -158,10 +169,16 @@ object GeminiApiClient {
                 val message = runCatching {
                     JSONObject(errorBody.orEmpty()).optJSONObject("error")?.optString("message")
                 }.getOrNull()?.takeIf { it.isNotBlank() } ?: "HTTP $responseCode"
-                emit("Tutor error ($responseCode): $message")
+                emit(GeminiStreamEvent.Error("Tutor error ($responseCode): $message"))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            emit("Connection error: ${e.localizedMessage ?: "Check your internet connection and try again."}")
+            emit(
+                GeminiStreamEvent.Error(
+                    "Connection error: ${e.localizedMessage ?: "Check your internet connection and try again."}"
+                )
+            )
         } finally {
             connection.disconnect()
         }

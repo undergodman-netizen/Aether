@@ -1,9 +1,15 @@
 package com.example.data
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "ai_chat_messages")
+@Entity(
+    tableName = "ai_chat_messages",
+    indices = [
+        Index(value = ["videoUri"], name = "index_ai_chat_messages_videoUri")
+    ]
+)
 data class AiChatMessageEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     val videoUri: String,

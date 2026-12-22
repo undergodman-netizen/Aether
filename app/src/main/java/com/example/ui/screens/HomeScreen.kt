@@ -61,7 +61,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.example.data.PdfEntity
 import com.example.data.StudyPriorityEngine
 import com.example.data.StudySortMode
@@ -144,46 +147,49 @@ fun HomeScreen(
         }
     }
 
-    LaunchedEffect(viewModel) {
-        viewModel.uiEvents.collect { event ->
-            when (event) {
-                is LibraryUiEvent.Message -> {
-                    snackbarHostState.showSnackbar(event.text, duration = SnackbarDuration.Short)
-                }
-                is LibraryUiEvent.VideoDeleted -> {
-                    val result = snackbarHostState.showSnackbar(
-                        message = "Removed \"${event.video.title}\"",
-                        actionLabel = "Undo",
-                        duration = SnackbarDuration.Short
-                    )
-                    if (result == SnackbarResult.ActionPerformed) {
-                        viewModel.restoreVideo(event.video)
-                    } else {
-                        viewModel.finalizeDeleteVideo(event.video)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(viewModel, lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            viewModel.uiEvents.collect { event ->
+                when (event) {
+                    is LibraryUiEvent.Message -> {
+                        snackbarHostState.showSnackbar(event.text, duration = SnackbarDuration.Short)
                     }
-                }
-                is LibraryUiEvent.PdfDeleted -> {
-                    val result = snackbarHostState.showSnackbar(
-                        message = "Removed \"${event.pdf.title}\"",
-                        actionLabel = "Undo",
-                        duration = SnackbarDuration.Short
-                    )
-                    if (result == SnackbarResult.ActionPerformed) {
-                        viewModel.restorePdf(event.pdf)
-                    } else {
-                        viewModel.finalizeDeletePdf(event.pdf)
+                    is LibraryUiEvent.VideoDeleted -> {
+                        val result = snackbarHostState.showSnackbar(
+                            message = "Removed \"${event.video.title}\"",
+                            actionLabel = "Undo",
+                            duration = SnackbarDuration.Short
+                        )
+                        if (result == SnackbarResult.ActionPerformed) {
+                            viewModel.restoreVideo(event.video)
+                        } else {
+                            viewModel.commitDeleteVideo(event.video.id)
+                        }
                     }
-                }
-                is LibraryUiEvent.ShotDeleted -> {
-                    val result = snackbarHostState.showSnackbar(
-                        message = "Shot deleted",
-                        actionLabel = "Undo",
-                        duration = SnackbarDuration.Short
-                    )
-                    if (result == SnackbarResult.ActionPerformed) {
-                        viewModel.restoreShot(event.shot)
-                    } else {
-                        viewModel.finalizeDeleteShot(event.shot)
+                    is LibraryUiEvent.PdfDeleted -> {
+                        val result = snackbarHostState.showSnackbar(
+                            message = "Removed \"${event.pdf.title}\"",
+                            actionLabel = "Undo",
+                            duration = SnackbarDuration.Short
+                        )
+                        if (result == SnackbarResult.ActionPerformed) {
+                            viewModel.restorePdf(event.pdf)
+                        } else {
+                            viewModel.commitDeletePdf(event.pdf.id)
+                        }
+                    }
+                    is LibraryUiEvent.ShotDeleted -> {
+                        val result = snackbarHostState.showSnackbar(
+                            message = "Shot deleted",
+                            actionLabel = "Undo",
+                            duration = SnackbarDuration.Short
+                        )
+                        if (result == SnackbarResult.ActionPerformed) {
+                            viewModel.restoreShot(event.shot)
+                        } else {
+                            viewModel.commitDeleteShot(event.shot.id)
+                        }
                     }
                 }
             }

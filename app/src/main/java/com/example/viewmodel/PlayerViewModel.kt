@@ -8,12 +8,15 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AiChatMessageEntity
 import com.example.data.GeminiApiClient
+import com.example.data.GeminiStreamEvent
 import com.example.data.VideoEntity
 import com.example.data.VideoNoteEntity
 import com.example.data.VideoRepository
 import com.example.data.VideoShotEntity
 import com.example.media.PlayerManager
 import com.example.model.AnnotationConfig
+import com.example.util.TimeFormatters
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -40,12 +43,14 @@ data class PlayerUiState(
     val isLongPressBoost: Boolean = false,
     val isLocked: Boolean = false,
     val studyPdfUri: String? = null,
+    val isSplitPdfOpen: Boolean = false,
     val pdfAnnotationConfig: AnnotationConfig = AnnotationConfig(),
     val showAiChat: Boolean = false,
     val showNotesSheet: Boolean = false,
     val showPdfPicker: Boolean = false,
     val isCapturingShot: Boolean = false,
     val isAiStreaming: Boolean = false,
+    val aiError: String? = null,
     val isCapturingAiFrame: Boolean = false,
     val pendingAiAttachmentPath: String? = null,
     val pendingAiAttachmentBytes: ByteArray? = null,
@@ -129,7 +134,8 @@ class PlayerViewModel(
                 it.copy(
                     videoTitle = initialVideo?.title ?: "Lecture",
                     videoSubject = initialVideo?.subject ?: "",
-                    studyPdfUri = initialVideo?.linkedPdfUri
+                    studyPdfUri = initialVideo?.linkedPdfUri,
+                    isSplitPdfOpen = initialVideo?.linkedPdfUri != null
                 )
             }
 
@@ -190,8 +196,9 @@ class PlayerViewModel(
     }
 
     fun togglePlayPause() {
+        val wasPlaying = playerManager.isPlaying.value
         playerManager.togglePlayPause()
-        if (!playerManager.isPlaying.value) {
+        if (wasPlaying) {
             flushProgress()
         }
     }
@@ -235,6 +242,7 @@ class PlayerViewModel(
         _uiState.update {
             it.copy(
                 studyPdfUri = pdfUri,
+                isSplitPdfOpen = pdfUri != null,
                 showPdfPicker = false,
                 pdfAnnotationConfig = if (pdfUri == null) it.pdfAnnotationConfig.copy(isEnabled = false) else it.pdfAnnotationConfig
             )
@@ -243,6 +251,16 @@ class PlayerViewModel(
             viewModelScope.launch {
                 repository.updateLinkedPdf(videoUri, pdfUri)
             }
+        }
+    }
+
+    fun setSplitPdfOpen(open: Boolean) {
+        _uiState.update { state ->
+            val canOpen = open && state.studyPdfUri != null
+            state.copy(
+                isSplitPdfOpen = canOpen,
+                pdfAnnotationConfig = if (!canOpen) state.pdfAnnotationConfig.copy(isEnabled = false) else state.pdfAnnotationConfig
+            )
         }
     }
 
@@ -394,6 +412,10 @@ class PlayerViewModel(
         }
     }
 
+    fun clearAiError() {
+        _uiState.update { it.copy(aiError = null) }
+    }
+
     fun sendAiMessage(
         prompt: String,
         apiKey: String,
@@ -413,6 +435,7 @@ class PlayerViewModel(
             _uiState.update {
                 it.copy(
                     isAiStreaming = true,
+                    aiError = null,
                     pendingAiAttachmentPath = null,
                     pendingAiAttachmentBytes = null,
                     pendingAiAttachmentLabel = null
@@ -429,7 +452,11 @@ class PlayerViewModel(
                 )
             )
 
-            val historyPairs = repository.getAiMessagesSync(uri).map { it.content to it.isUser }
+            // Cap outgoing history to the most recent 20 turns starting on a user turn.
+            val historyPairs = repository.getAiMessagesSync(uri)
+                .takeLast(MAX_AI_HISTORY_TURNS)
+                .map { it.content to it.isUser }
+                .dropWhile { (_, isUser) -> !isUser }
 
             val placeholderId = repository.insertAiMessage(
                 AiChatMessageEntity(
@@ -448,6 +475,7 @@ class PlayerViewModel(
             }
 
             val accumulated = StringBuilder()
+            var streamError: String? = null
             try {
                 GeminiApiClient.chatWithGeminiStream(
                     history = historyPairs,
@@ -456,23 +484,45 @@ class PlayerViewModel(
                     modelName = modelName,
                     customSystemPrompt = customSystemPrompt,
                     attachedImageBytes = attachmentBytes
-                ).collect { chunk ->
-                    accumulated.append(chunk)
-                    repository.updateAiMessageContent(placeholderId, accumulated.toString())
+                ).collect { event ->
+                    when (event) {
+                        is GeminiStreamEvent.Text -> {
+                            accumulated.append(event.delta)
+                            repository.updateAiMessageContent(placeholderId, accumulated.toString())
+                        }
+                        is GeminiStreamEvent.Error -> {
+                            streamError = event.message
+                        }
+                    }
                 }
+
+                when {
+                    accumulated.isEmpty() && streamError != null -> {
+                        repository.deleteAiMessage(placeholderId)
+                        _uiState.update { it.copy(aiError = streamError) }
+                    }
+                    accumulated.isEmpty() -> {
+                        repository.deleteAiMessage(placeholderId)
+                        _uiState.update {
+                            it.copy(aiError = "No response received. Check your API key or network connection.")
+                        }
+                    }
+                    streamError != null -> {
+                        _uiState.update { it.copy(aiError = streamError) }
+                    }
+                }
+            } catch (e: CancellationException) {
                 if (accumulated.isEmpty()) {
-                    repository.updateAiMessageContent(
-                        placeholderId,
-                        "No response received. Check your API key or network connection."
-                    )
+                    withContext(NonCancellable) { repository.deleteAiMessage(placeholderId) }
                 }
+                throw e
             } catch (e: Exception) {
-                val fallback = if (accumulated.isNotEmpty()) {
-                    accumulated.toString()
-                } else {
-                    "Error: ${e.localizedMessage ?: "Request cancelled"}"
+                if (accumulated.isEmpty()) {
+                    repository.deleteAiMessage(placeholderId)
                 }
-                repository.updateAiMessageContent(placeholderId, fallback)
+                _uiState.update {
+                    it.copy(aiError = e.localizedMessage ?: "Request failed. Please try again.")
+                }
             } finally {
                 _uiState.update { it.copy(isAiStreaming = false) }
             }
@@ -487,6 +537,7 @@ class PlayerViewModel(
             _uiState.update {
                 it.copy(
                     isAiStreaming = false,
+                    aiError = null,
                     pendingAiAttachmentPath = null,
                     pendingAiAttachmentBytes = null,
                     pendingAiAttachmentLabel = null
@@ -507,14 +558,22 @@ class PlayerViewModel(
                 )
             }
             val newUriStr = newUri.toString()
-            val updated = current.copy(uri = newUriStr)
-            repository.updateVideo(updated)
-            videoEntity = updated
-            initializedUri = newUriStr
-            activeVideoUri.value = newUriStr
-            _uiState.update { it.copy(videoUri = newUriStr) }
-            playerManager.prepareMedia(newUriStr, updated.lastPlayedPosition, _uiState.value.playbackSpeed)
-            showHudBanner("Video relinked")
+            repository.relinkVideoUri(current, newUriStr)
+                .onSuccess { updated ->
+                    videoEntity = updated
+                    initializedUri = newUriStr
+                    activeVideoUri.value = newUriStr
+                    _uiState.update { it.copy(videoUri = newUriStr) }
+                    playerManager.prepareMedia(
+                        newUriStr,
+                        updated.lastPlayedPosition,
+                        _uiState.value.playbackSpeed
+                    )
+                    showHudBanner("Video relinked")
+                }
+                .onFailure { err ->
+                    showHudBanner(err.localizedMessage ?: "Could not relink video")
+                }
         }
     }
 
@@ -539,15 +598,9 @@ class PlayerViewModel(
         super.onCleared()
     }
 
-    private fun formatTimestamp(ms: Long): String {
-        val totalSec = (ms / 1000L).coerceAtLeast(0L)
-        val hours = totalSec / 3600
-        val minutes = (totalSec % 3600) / 60
-        val seconds = totalSec % 60
-        return if (hours > 0) {
-            String.format("%d:%02d:%02d", hours, minutes, seconds)
-        } else {
-            String.format("%02d:%02d", minutes, seconds)
-        }
+    private fun formatTimestamp(ms: Long): String = TimeFormatters.formatDuration(ms)
+
+    companion object {
+        private const val MAX_AI_HISTORY_TURNS = 20
     }
 }

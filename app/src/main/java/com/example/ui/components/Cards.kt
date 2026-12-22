@@ -771,25 +771,6 @@ fun StudyStatInline(
     }
 }
 
-fun formatDuration(ms: Long): String {
-    val totalSec = (ms / 1000L).coerceAtLeast(0L)
-    val hours = totalSec / 3600
-    val minutes = (totalSec % 3600) / 60
-    val seconds = totalSec % 60
-    return if (hours > 0) {
-        String.format("%d:%02d:%02d", hours, minutes, seconds)
-    } else {
-        String.format("%02d:%02d", minutes, seconds)
-    }
-}
+fun formatDuration(ms: Long): String = com.example.util.TimeFormatters.formatDuration(ms)
 
-fun formatRemaining(remainingMs: Long): String {
-    val totalMin = ((remainingMs + 30_000L) / 60_000L).coerceAtLeast(1L)
-    val hours = totalMin / 60
-    val mins = totalMin % 60
-    return when {
-        hours > 0 && mins > 0 -> "${hours}h ${mins}m"
-        hours > 0 -> "${hours}h"
-        else -> "${mins}m"
-    }
-}
+fun formatRemaining(remainingMs: Long): String = com.example.util.TimeFormatters.formatRemaining(remainingMs)

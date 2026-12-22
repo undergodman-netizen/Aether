@@ -26,6 +26,9 @@ interface VideoShotDao {
     @Query("UPDATE video_shots SET strokesJson = :strokesJson WHERE id = :id")
     suspend fun updateStrokes(id: Long, strokesJson: String)
 
+    @Query("UPDATE video_shots SET videoUri = :newUri WHERE videoUri = :oldUri")
+    suspend fun updateVideoUri(oldUri: String, newUri: String)
+
     @Query("DELETE FROM video_shots WHERE id = :id")
     suspend fun deleteShot(id: Long)
 

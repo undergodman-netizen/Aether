@@ -72,6 +72,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -219,8 +220,11 @@ fun PlayerScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE) {
-                playerViewModel.flushProgress()
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || activity?.isInPictureInPictureMode != true) {
+                val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+                    activity?.isInPictureInPictureMode == true
+                if (inPip) {
+                    playerViewModel.flushProgress()
+                } else {
                     playerViewModel.pausePlayback()
                 }
             }
@@ -429,7 +433,7 @@ fun PlayerScreen(
                     currentPosition = currentPosition,
                     duration = duration,
                     playbackSpeed = uiState.playbackSpeed,
-                    isSplitPdfActive = uiState.studyPdfUri != null,
+                    isSplitPdfActive = uiState.isSplitPdfOpen,
                     isCapturingShot = uiState.isCapturingShot,
                     supportsPip = supportsPip,
                     shots = shots,
@@ -451,10 +455,10 @@ fun PlayerScreen(
                         }
                     },
                     onToggleSplitPdf = {
-                        if (uiState.studyPdfUri != null) {
-                            playerViewModel.setLinkedPdf(null)
-                        } else {
-                            playerViewModel.setShowPdfPicker(true)
+                        when {
+                            uiState.isSplitPdfOpen -> playerViewModel.setSplitPdfOpen(false)
+                            uiState.studyPdfUri != null -> playerViewModel.setSplitPdfOpen(true)
+                            else -> playerViewModel.setShowPdfPicker(true)
                         }
                     },
                     onOpenAiTutor = {
@@ -580,9 +584,17 @@ fun PlayerScreen(
         val isLandscape = maxWidth > maxHeight
         val splitPdfUri = uiState.studyPdfUri
 
-        if (splitPdfUri != null) {
-            val linkedPdfEntity by videoViewModel.observePdfByUri(splitPdfUri)
-                .collectAsStateWithLifecycle(initialValue = null)
+        if (uiState.isSplitPdfOpen && splitPdfUri != null) {
+            val linkedPdfState by produceState(
+                initialValue = false to (null as PdfEntity?),
+                key1 = splitPdfUri
+            ) {
+                videoViewModel.observePdfByUri(splitPdfUri).collect { entity ->
+                    value = true to entity
+                }
+            }
+            val isLinkedPdfLoaded = linkedPdfState.first
+            val linkedPdfEntity = linkedPdfState.second
 
             AdjustableSplitScreen(
                 isHorizontal = isLandscape,
@@ -665,10 +677,10 @@ fun PlayerScreen(
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    IconButton(onClick = { playerViewModel.setLinkedPdf(null) }) {
+                                    IconButton(onClick = { playerViewModel.setSplitPdfOpen(false) }) {
                                         Icon(
                                             imageVector = Icons.Outlined.Close,
-                                            contentDescription = "Close split PDF",
+                                            contentDescription = "Hide split PDF",
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
@@ -684,6 +696,7 @@ fun PlayerScreen(
                                     readingFilter = splitPdfReadingFilter,
                                     initialPageIndex = linkedPdfEntity?.lastPageIndex ?: 0,
                                     initialScrollOffsetFraction = linkedPdfEntity?.lastScrollOffsetFraction ?: 0f,
+                                    isMetadataLoaded = isLinkedPdfLoaded,
                                     onPageChanged = { pageIdx, total, offsetFrac ->
                                         activePdfPageIndex = pageIdx
                                         activePdfTotalPages = total
@@ -716,20 +729,28 @@ fun PlayerScreen(
 
         // Persistent AI Tutor panel overlay
         if (uiState.showAiChat) {
-            val savedApiKey = prefs.getString(KEY_GEMINI_API_KEY, "").orEmpty()
-            val savedModel = GeminiApiClient.normalizeModelId(
-                prefs.getString(KEY_GEMINI_MODEL, GeminiApiClient.DEFAULT_MODEL)
-            )
-            val savedPrompt = prefs.getString(KEY_GEMINI_SYSTEM_PROMPT, "").orEmpty()
+            val savedApiKey = remember(prefs, uiState.showAiChat) {
+                prefs.getString(KEY_GEMINI_API_KEY, "").orEmpty()
+            }
+            val savedModel = remember(prefs, uiState.showAiChat) {
+                GeminiApiClient.normalizeModelId(
+                    prefs.getString(KEY_GEMINI_MODEL, GeminiApiClient.DEFAULT_MODEL)
+                )
+            }
+            val savedPrompt = remember(prefs, uiState.showAiChat) {
+                prefs.getString(KEY_GEMINI_SYSTEM_PROMPT, "").orEmpty()
+            }
 
             AiChatPanel(
                 messages = aiMessages,
                 lectureTitle = uiState.videoTitle,
                 isStreaming = uiState.isAiStreaming,
                 isCapturingFrame = uiState.isCapturingAiFrame,
-                hasSplitPdf = uiState.studyPdfUri != null,
+                hasSplitPdf = uiState.isSplitPdfOpen && uiState.studyPdfUri != null,
                 pendingAttachmentPath = uiState.pendingAiAttachmentPath,
                 pendingAttachmentLabel = uiState.pendingAiAttachmentLabel,
+                aiError = uiState.aiError,
+                onDismissError = { playerViewModel.clearAiError() },
                 onSend = { prompt ->
                     playerViewModel.sendAiMessage(
                         prompt = prompt,
@@ -763,11 +784,13 @@ fun PlayerScreen(
     if (uiState.showPdfPicker) {
         PdfPickerBottomSheet(
             pdfs = allPdfs,
+            hasLinkedPdf = uiState.studyPdfUri != null,
             onSelectPdf = { pdf -> playerViewModel.setLinkedPdf(pdf.uri) },
             onBrowseDevice = {
                 playerViewModel.setShowPdfPicker(false)
                 externalPdfPicker.launch(arrayOf("application/pdf"))
             },
+            onUnlinkPdf = { playerViewModel.setLinkedPdf(null) },
             onDismiss = { playerViewModel.setShowPdfPicker(false) }
         )
     }
@@ -792,8 +815,10 @@ fun PlayerScreen(
 @Composable
 private fun PdfPickerBottomSheet(
     pdfs: List<PdfEntity>,
+    hasLinkedPdf: Boolean,
     onSelectPdf: (PdfEntity) -> Unit,
     onBrowseDevice: () -> Unit,
+    onUnlinkPdf: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -818,8 +843,15 @@ private fun PdfPickerBottomSheet(
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                TextButton(onClick = onBrowseDevice) {
-                    Text("Browse device")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (hasLinkedPdf) {
+                        TextButton(onClick = onUnlinkPdf) {
+                            Text("Unlink", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    TextButton(onClick = onBrowseDevice) {
+                        Text("Browse device")
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))

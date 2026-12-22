@@ -23,10 +23,16 @@ import com.example.model.StrokeData
 import com.example.model.StrokeJson
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.hypot
+
+private val AnnotationPersistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 /**
  * Manages per-page PDF ink strokes in memory with Room persistence and Undo/Redo history.
@@ -40,9 +46,8 @@ class PdfAnnotationStore(
     private val redoByPage = mutableMapOf<Int, ArrayDeque<List<StrokeData>>>()
     private val undoByPage = mutableMapOf<Int, ArrayDeque<List<StrokeData>>>()
     private val loadedPages = mutableSetOf<Int>()
-
-    var lastEditedPage: Int = 0
-        private set
+    private val persistMutex = Mutex()
+    private val latestPendingJson = ConcurrentHashMap<Int, String>()
 
     fun ensurePageLoaded(pageIndex: Int) {
         if (pageIndex < 0 || !loadedPages.add(pageIndex)) return
@@ -55,10 +60,25 @@ class PdfAnnotationStore(
             } else {
                 emptyList()
             }
+            if (decoded.isEmpty()) return@launch
+
             withContext(Dispatchers.Main) {
                 val list = strokesByPage.getOrPut(pageIndex) { mutableStateListOf() }
-                if (list.isEmpty() && decoded.isNotEmpty()) {
+                if (list.isEmpty()) {
                     list.addAll(decoded)
+                } else {
+                    // User began drawing before DB load finished: preserve saved strokes underneath.
+                    val newlyDrawn = list.toList()
+                    list.clear()
+                    list.addAll(decoded)
+                    list.addAll(newlyDrawn)
+                    undoByPage[pageIndex]?.let { stack ->
+                        val updated = ArrayDeque<List<StrokeData>>(stack.size)
+                        stack.forEach { snap -> updated.addLast(decoded + snap) }
+                        stack.clear()
+                        stack.addAll(updated)
+                    }
+                    persistPage(pageIndex, list.toList())
                 }
             }
         }
@@ -72,7 +92,6 @@ class PdfAnnotationStore(
         pushUndoSnapshot(pageIndex, list.toList())
         list.add(stroke)
         redoByPage[pageIndex]?.clear()
-        lastEditedPage = pageIndex
         persistPage(pageIndex, list.toList())
     }
 
@@ -108,39 +127,36 @@ class PdfAnnotationStore(
         for (i in hitIndices.asReversed()) {
             list.removeAt(i)
         }
-        lastEditedPage = pageIndex
         persistPage(pageIndex, list.toList())
         return true
     }
 
-    fun undo(fallbackPage: Int): Boolean {
-        val page = if (undoByPage[lastEditedPage]?.isNotEmpty() == true) lastEditedPage else fallbackPage
-        val undoStack = undoByPage[page] ?: return false
+    fun undo(pageIndex: Int): Boolean {
+        val undoStack = undoByPage[pageIndex] ?: return false
         if (undoStack.isEmpty()) return false
 
-        val list = strokesByPage.getOrPut(page) { mutableStateListOf() }
-        val redoStack = redoByPage.getOrPut(page) { ArrayDeque() }
+        val list = strokesByPage.getOrPut(pageIndex) { mutableStateListOf() }
+        val redoStack = redoByPage.getOrPut(pageIndex) { ArrayDeque() }
         redoStack.addLast(list.toList())
 
         val previous = undoStack.removeLast()
         list.clear()
         list.addAll(previous)
-        persistPage(page, previous)
+        persistPage(pageIndex, previous)
         return true
     }
 
-    fun redo(fallbackPage: Int): Boolean {
-        val page = if (redoByPage[lastEditedPage]?.isNotEmpty() == true) lastEditedPage else fallbackPage
-        val redoStack = redoByPage[page] ?: return false
+    fun redo(pageIndex: Int): Boolean {
+        val redoStack = redoByPage[pageIndex] ?: return false
         if (redoStack.isEmpty()) return false
 
-        val list = strokesByPage.getOrPut(page) { mutableStateListOf() }
-        pushUndoSnapshot(page, list.toList())
+        val list = strokesByPage.getOrPut(pageIndex) { mutableStateListOf() }
+        pushUndoSnapshot(pageIndex, list.toList())
 
         val restored = redoStack.removeLast()
         list.clear()
         list.addAll(restored)
-        persistPage(page, restored)
+        persistPage(pageIndex, restored)
         return true
     }
 
@@ -150,7 +166,6 @@ class PdfAnnotationStore(
         pushUndoSnapshot(pageIndex, list.toList())
         redoByPage[pageIndex]?.clear()
         list.clear()
-        lastEditedPage = pageIndex
         persistPage(pageIndex, emptyList())
     }
 
@@ -163,16 +178,20 @@ class PdfAnnotationStore(
     }
 
     private fun persistPage(pageIndex: Int, snapshot: List<StrokeData>) {
-        scope.launch(Dispatchers.IO) {
-            runCatching {
-                val json = StrokeJson.encodeToString(snapshot)
-                annotationDao.insertAnnotation(
-                    PdfAnnotationEntity(
-                        pdfUri = pdfUri,
-                        pageNumber = pageIndex,
-                        annotationsJson = json
+        val json = runCatching { StrokeJson.encodeToString(snapshot) }.getOrNull() ?: return
+        latestPendingJson[pageIndex] = json
+        AnnotationPersistScope.launch {
+            persistMutex.withLock {
+                val latest = latestPendingJson.remove(pageIndex) ?: return@withLock
+                runCatching {
+                    annotationDao.insertAnnotation(
+                        PdfAnnotationEntity(
+                            pdfUri = pdfUri,
+                            pageNumber = pageIndex,
+                            annotationsJson = latest
+                        )
                     )
-                )
+                }
             }
         }
     }

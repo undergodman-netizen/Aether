@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -78,6 +79,7 @@ import com.example.ui.theme.CinemaTextSecondary
 import com.example.ui.theme.CinemaTrackInactive
 import com.example.ui.theme.MonoTabularSmall
 import com.example.ui.theme.ThemeConfig
+import com.example.util.TimeFormatters
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -428,11 +430,7 @@ fun PlayerOverlayControls(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val speedText = if (playbackSpeed % 1f == 0f) {
-                        "${playbackSpeed.toInt()}.0×"
-                    } else {
-                        String.format("%.2g×", playbackSpeed)
-                    }
+                    val speedText = TimeFormatters.formatPlaybackSpeed(playbackSpeed)
                     StudyActionPill(
                         icon = Icons.Outlined.Speed,
                         label = speedText,
@@ -478,19 +476,23 @@ private fun TimelineMarkerRibbon(
 ) {
     val shotColor = MaterialTheme.colorScheme.primary
     val noteColor = ThemeConfig.accentAmber
+    val density = LocalDensity.current
+    val hitSize = 36.dp
+    val hitSizePx = with(density) { hitSize.toPx() }
 
     BoxWithConstraints(
-        modifier = modifier.height(24.dp),
+        modifier = modifier.height(hitSize),
         contentAlignment = Alignment.CenterStart
     ) {
-        val widthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+        val widthPx = constraints.maxWidth.toFloat().coerceAtLeast(hitSizePx)
+        val usableWidth = (widthPx - hitSizePx).coerceAtLeast(0f)
         val markers: List<SelectedMarker> = remember(shots, notes) {
             shots.map { SelectedMarker.Shot(it) } + notes.map { SelectedMarker.Note(it) }
         }
 
         markers.forEach { marker ->
             val fraction = (marker.timestampMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-            val xPx = (fraction * (widthPx - 20f)).roundToInt()
+            val xPx = (fraction * usableWidth).roundToInt()
             val dotColor = when (marker) {
                 is SelectedMarker.Shot -> shotColor
                 is SelectedMarker.Note -> noteColor
@@ -499,14 +501,14 @@ private fun TimelineMarkerRibbon(
             Box(
                 modifier = Modifier
                     .offset { IntOffset(xPx, 0) }
-                    .size(22.dp)
+                    .size(hitSize)
                     .clip(CircleShape)
                     .clickable { onMarkerClick(marker) },
                 contentAlignment = Alignment.Center
             ) {
                 Box(
                     modifier = Modifier
-                        .size(8.dp)
+                        .size(9.dp)
                         .clip(CircleShape)
                         .background(dotColor)
                 )
@@ -612,7 +614,7 @@ private fun SpeedSelectorPanel(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "Playback speed · ${String.format("%.2f×", currentSpeed)}",
+                    text = "Playback speed · ${TimeFormatters.formatPlaybackSpeed(currentSpeed)}",
                     style = MonoTabularSmall,
                     color = CinemaTextPrimary
                 )
@@ -651,7 +653,7 @@ private fun SpeedSelectorPanel(
                         )
                     ) {
                         Text(
-                            text = "${preset}×",
+                            text = TimeFormatters.formatPlaybackSpeed(preset),
                             style = MonoTabularSmall,
                             color = if (selected) {
                                 MaterialTheme.colorScheme.onPrimary

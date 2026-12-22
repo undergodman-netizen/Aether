@@ -17,6 +17,7 @@ import com.example.MainActivity
 import com.example.R
 import com.example.data.AppDatabase
 import com.example.navigation.NavUriCodec
+import com.example.util.TimeFormatters
 
 class ContinueWatchingWorker(
     appContext: Context,
@@ -64,9 +65,9 @@ class ContinueWatchingWorker(
             notificationManager.createNotificationChannel(channel)
         }
 
-        val resumeAt = formatClock(recentUnfinished.lastPlayedPosition)
+        val resumeAt = TimeFormatters.formatDuration(recentUnfinished.lastPlayedPosition)
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_aether)
             .setContentTitle("Resume ${recentUnfinished.subject}")
             .setContentText("${recentUnfinished.title} · paused at $resumeAt")
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
@@ -76,18 +77,6 @@ class ContinueWatchingWorker(
 
         notificationManager.notify(NOTIFICATION_ID, notification)
         return Result.success()
-    }
-
-    private fun formatClock(ms: Long): String {
-        val totalSec = (ms / 1000L).coerceAtLeast(0L)
-        val hours = totalSec / 3600
-        val minutes = (totalSec % 3600) / 60
-        val seconds = totalSec % 60
-        return if (hours > 0) {
-            String.format("%d:%02d:%02d", hours, minutes, seconds)
-        } else {
-            String.format("%02d:%02d", minutes, seconds)
-        }
     }
 
     companion object {

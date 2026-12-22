@@ -94,6 +94,8 @@ fun AiChatPanel(
     hasSplitPdf: Boolean,
     pendingAttachmentPath: String?,
     pendingAttachmentLabel: String?,
+    aiError: String? = null,
+    onDismissError: () -> Unit = {},
     onSend: (String) -> Unit,
     onAttachVideoFrame: () -> Unit,
     onAttachPdfPage: () -> Unit,
@@ -312,6 +314,41 @@ fun AiChatPanel(
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
+                        if (!aiError.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp)
+                                    .testTag("ai_error_banner")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = aiError,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = onDismissError,
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Close,
+                                            contentDescription = "Dismiss error",
+                                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         // Pending attachment preview pill
                         if (pendingAttachmentPath != null) {
                             Surface(
@@ -654,9 +691,15 @@ private fun AiMessageBubble(
     }
 }
 
+private val LatexBlockRegex = Regex("""\$\$([^$]+)\$\$""")
+private val LatexInlineMathRegex = Regex("""\$(?!\s)([^$\n]*?[\\^_=<>{}][^$\n]*?)(?<!\s)\$""")
+private val LatexSingleLetterRegex = Regex("""\$([A-Za-z])\$""")
+
 fun cleanMathNotation(raw: String): String {
     return raw
-        .replace("$", "")
+        .replace(LatexBlockRegex) { it.groupValues[1].trim() }
+        .replace(LatexInlineMathRegex) { it.groupValues[1] }
+        .replace(LatexSingleLetterRegex) { it.groupValues[1] }
         .replace("\\rightarrow", "→")
         .replace("\\leftarrow", "←")
         .replace("\\uparrow", "↑")

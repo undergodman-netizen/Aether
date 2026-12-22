@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.util.Log
+import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -13,6 +15,7 @@ import java.io.FileOutputStream
 
 class VideoRepository(
     private val context: Context,
+    private val database: AppDatabase,
     private val videoDao: VideoDao,
     private val pdfDao: PdfDao,
     private val videoShotDao: VideoShotDao,
@@ -47,13 +50,38 @@ class VideoRepository(
 
     suspend fun updateVideo(video: VideoEntity) = videoDao.updateVideo(video)
 
+    suspend fun relinkVideoUri(video: VideoEntity, newUri: String): Result<VideoEntity> =
+        runCatching {
+            val cleanedUri = newUri.trim()
+            require(cleanedUri.isNotEmpty()) { "Invalid video URI." }
+            if (cleanedUri == video.uri) return@runCatching video
+
+            database.withTransaction {
+                val existing = videoDao.getVideoByUri(cleanedUri)
+                if (existing != null && existing.id != video.id) {
+                    throw IllegalStateException(
+                        "That video file is already in your library as \"${existing.title}\"."
+                    )
+                }
+
+                val updated = video.copy(uri = cleanedUri)
+                videoDao.updateVideo(updated)
+                videoShotDao.updateVideoUri(video.uri, cleanedUri)
+                videoNoteDao.updateVideoUri(video.uri, cleanedUri)
+                aiChatMessageDao.updateVideoUri(video.uri, cleanedUri)
+                updated
+            }
+        }
+
     suspend fun savePlaybackProgress(
         videoUri: String,
         positionMs: Long,
         durationMs: Long
     ) {
         val safePos = positionMs.coerceAtLeast(0L)
-        val markCompleted = if (durationMs > 0L && safePos >= (durationMs * 0.92f).toLong()) 1 else 0
+        val markCompleted = if (
+            durationMs > 0L && safePos >= (durationMs * VIDEO_COMPLETION_THRESHOLD).toLong()
+        ) 1 else 0
         videoDao.updatePlaybackProgress(
             uri = videoUri,
             positionMs = safePos,
@@ -123,33 +151,37 @@ class VideoRepository(
     }
 
     suspend fun deleteShotsForVideo(videoUri: String) {
-        val shots = videoShotDao.getShotsForVideoSync(videoUri)
-        videoShotDao.deleteShotsForVideo(videoUri)
+        val shots = database.withTransaction {
+            val list = videoShotDao.getShotsForVideoSync(videoUri)
+            videoShotDao.deleteShotsForVideo(videoUri)
+            list
+        }
         withContext(Dispatchers.IO) {
             shots.forEach { runCatching { File(it.imagePath).delete() } }
         }
     }
 
-    suspend fun deleteVideoOnly(videoId: Int) = videoDao.deleteVideoById(videoId)
-
     suspend fun cascadeDeleteVideo(video: VideoEntity) {
-        val shots = videoShotDao.getShotsForVideoSync(video.uri)
-        val messages = aiChatMessageDao.getMessagesForVideoSync(video.uri)
-        videoDao.deleteVideoById(video.id)
-        videoShotDao.deleteShotsForVideo(video.uri)
-        videoNoteDao.deleteNotesForVideo(video.uri)
-        aiChatMessageDao.clearMessagesForVideo(video.uri)
+        val (shots, messages) = database.withTransaction {
+            val s = videoShotDao.getShotsForVideoSync(video.uri)
+            val m = aiChatMessageDao.getMessagesForVideoSync(video.uri)
+            videoDao.deleteVideoById(video.id)
+            videoShotDao.deleteShotsForVideo(video.uri)
+            videoNoteDao.deleteNotesForVideo(video.uri)
+            aiChatMessageDao.clearMessagesForVideo(video.uri)
+            s to m
+        }
         withContext(Dispatchers.IO) {
             shots.forEach { runCatching { File(it.imagePath).delete() } }
             messages.mapNotNull { it.attachedImagePath }.forEach { runCatching { File(it).delete() } }
         }
     }
 
-    suspend fun deletePdfOnly(pdfId: Int) = pdfDao.deletePdfById(pdfId)
-
     suspend fun cascadeDeletePdf(pdf: PdfEntity) {
-        pdfDao.deletePdfById(pdf.id)
-        pdfAnnotationDao.deleteAnnotationsForPdf(pdf.uri)
+        database.withTransaction {
+            pdfDao.deletePdfById(pdf.id)
+            pdfAnnotationDao.deleteAnnotationsForPdf(pdf.uri)
+        }
     }
 
     // AI Chat Messages
@@ -165,9 +197,15 @@ class VideoRepository(
     suspend fun updateAiMessageContent(id: Long, content: String) =
         aiChatMessageDao.updateContent(id, content)
 
+    suspend fun deleteAiMessage(id: Long) =
+        aiChatMessageDao.deleteMessageById(id)
+
     suspend fun clearAiMessages(videoUri: String) {
-        val existing = aiChatMessageDao.getMessagesForVideoSync(videoUri)
-        aiChatMessageDao.clearMessagesForVideo(videoUri)
+        val existing = database.withTransaction {
+            val list = aiChatMessageDao.getMessagesForVideoSync(videoUri)
+            aiChatMessageDao.clearMessagesForVideo(videoUri)
+            list
+        }
         withContext(Dispatchers.IO) {
             existing.mapNotNull { it.attachedImagePath }.forEach { runCatching { File(it).delete() } }
         }
@@ -206,7 +244,7 @@ class VideoRepository(
                 val insertedId = videoShotDao.insert(entity)
                 entity.copy(id = insertedId)
             } catch (e: Exception) {
-                e.printStackTrace()
+                Log.e(TAG, "Failed to capture video shot for $videoUri at $positionMs ms", e)
                 null
             } finally {
                 runCatching { retriever?.release() }
@@ -234,7 +272,7 @@ class VideoRepository(
                 raw.recycle()
                 result
             } catch (e: Exception) {
-                e.printStackTrace()
+                Log.e(TAG, "Failed to capture AI frame for $videoUri at $positionMs ms", e)
                 null
             } finally {
                 runCatching { retriever?.release() }
@@ -267,4 +305,8 @@ class VideoRepository(
             FileOutputStream(file).use { it.write(bytes) }
             file.absolutePath to bytes
         }
+
+    companion object {
+        private const val TAG = "VideoRepository"
+    }
 }

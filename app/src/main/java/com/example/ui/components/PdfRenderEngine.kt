@@ -14,10 +14,15 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+
+private val PdfCleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 /**
  * Cropped high-DPI bitmap tile representing the visible portion of a single zoomed PDF page.
@@ -255,6 +260,10 @@ class PdfRendererState(
                 if (!original.isRecycled) original.copy(Bitmap.Config.ARGB_8888, false) else null
             }.getOrNull()
         }
+    }
+
+    fun closeAsync() {
+        PdfCleanupScope.launch { close() }
     }
 
     suspend fun close() = withContext(Dispatchers.IO) {

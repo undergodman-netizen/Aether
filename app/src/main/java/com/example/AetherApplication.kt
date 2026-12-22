@@ -41,6 +41,7 @@ val appModule = module {
     single {
         VideoRepository(
             context = androidContext(),
+            database = get(),
             videoDao = get(),
             pdfDao = get(),
             videoShotDao = get(),
@@ -53,6 +54,6 @@ val appModule = module {
 
     factory { PlayerManager(androidContext()) }
 
-    viewModel { VideoViewModel(repository = get()) }
+    viewModel { VideoViewModel(repository = get(), appScope = get()) }
     viewModel { PlayerViewModel(repository = get(), playerManager = get(), appScope = get()) }
 }

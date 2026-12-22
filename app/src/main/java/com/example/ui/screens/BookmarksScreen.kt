@@ -51,7 +51,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import coil.compose.AsyncImage
 import com.example.data.VideoShotEntity
 import com.example.ui.components.formatDuration
@@ -84,22 +87,25 @@ fun BookmarksScreen(
             .sortedByDescending { entry -> entry.value.maxOfOrNull { it.id } ?: 0L }
     }
 
-    LaunchedEffect(viewModel) {
-        viewModel.uiEvents.collect { event ->
-            when (event) {
-                is LibraryUiEvent.Message -> {
-                    snackbarHostState.showSnackbar(event.text, duration = SnackbarDuration.Short)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(viewModel, lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            viewModel.uiEvents.collect { event ->
+                when (event) {
+                    is LibraryUiEvent.Message -> {
+                        snackbarHostState.showSnackbar(event.text, duration = SnackbarDuration.Short)
+                    }
+                    is LibraryUiEvent.ShotDeleted -> {
+                        val res = snackbarHostState.showSnackbar(
+                            message = "Shot removed",
+                            actionLabel = "Undo",
+                            duration = SnackbarDuration.Short
+                        )
+                        if (res == SnackbarResult.ActionPerformed) viewModel.restoreShot(event.shot)
+                        else viewModel.commitDeleteShot(event.shot.id)
+                    }
+                    else -> Unit
                 }
-                is LibraryUiEvent.ShotDeleted -> {
-                    val res = snackbarHostState.showSnackbar(
-                        message = "Shot removed",
-                        actionLabel = "Undo",
-                        duration = SnackbarDuration.Short
-                    )
-                    if (res == SnackbarResult.ActionPerformed) viewModel.restoreShot(event.shot)
-                    else viewModel.finalizeDeleteShot(event.shot)
-                }
-                else -> Unit
             }
         }
     }

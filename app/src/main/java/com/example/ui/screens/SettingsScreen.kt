@@ -43,11 +43,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,13 +60,18 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.example.data.GeminiApiClient
 import com.example.ui.theme.MonoTabularSmall
 import com.example.ui.theme.ThemeConfig
+import com.example.util.TimeFormatters
 import com.example.worker.ContinueWatchingWorker
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
@@ -132,6 +140,45 @@ fun SettingsScreen(
             )
         } else {
             wm.cancelUniqueWork(ContinueWatchingWorker.WORK_NAME)
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME &&
+                remindersEnabled &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            ) {
+                val granted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!granted) {
+                    setRemindersActive(false)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val latestCustomPrompt by rememberUpdatedState(customPrompt)
+    val latestUserApiKey by rememberUpdatedState(userApiKey)
+    LaunchedEffect(customPrompt) {
+        delay(350L)
+        prefs.edit().putString(KEY_GEMINI_SYSTEM_PROMPT, customPrompt).apply()
+    }
+    LaunchedEffect(userApiKey) {
+        delay(350L)
+        prefs.edit().putString(KEY_GEMINI_API_KEY, userApiKey.trim()).apply()
+    }
+    DisposableEffect(prefs) {
+        onDispose {
+            prefs.edit()
+                .putString(KEY_GEMINI_SYSTEM_PROMPT, latestCustomPrompt)
+                .putString(KEY_GEMINI_API_KEY, latestUserApiKey.trim())
+                .apply()
         }
     }
 
@@ -217,7 +264,7 @@ fun SettingsScreen(
                                 },
                                 label = {
                                     Text(
-                                        text = "${speed}×",
+                                        text = TimeFormatters.formatPlaybackSpeed(speed),
                                         style = MonoTabularSmall
                                     )
                                 },
@@ -359,10 +406,7 @@ fun SettingsScreen(
 
                     OutlinedTextField(
                         value = customPrompt,
-                        onValueChange = { updated ->
-                            customPrompt = updated
-                            prefs.edit().putString(KEY_GEMINI_SYSTEM_PROMPT, updated).apply()
-                        },
+                        onValueChange = { updated -> customPrompt = updated },
                         label = { Text("Custom study instructions") },
                         placeholder = { Text("Optional tone, exam focus, or answer format") },
                         minLines = 2,
@@ -377,10 +421,7 @@ fun SettingsScreen(
 
                     OutlinedTextField(
                         value = userApiKey,
-                        onValueChange = { updated ->
-                            userApiKey = updated
-                            prefs.edit().putString(KEY_GEMINI_API_KEY, updated.trim()).apply()
-                        },
+                        onValueChange = { updated -> userApiKey = updated },
                         label = { Text("Custom Gemini API key (optional)") },
                         placeholder = {
                             Text(

@@ -56,6 +56,7 @@ private val InkSwatches = listOf(
     Color(0xFF14B8A6), // Teal
     Color(0xFFFACC15), // Classic Yellow Highlighter
     Color(0xFF3B82F6), // Cobalt Blue
+    Color(0xFFF8FAFC), // Crisp White (for dark slides / Night mode)
     Color(0xFF0F172A)  // Ink Black
 )
 

@@ -55,14 +55,14 @@ interface VideoDao {
         SELECT * FROM videos
         WHERE isCompleted = 0
           AND lastPlayedPosition > 5000
-          AND (duration = 0 OR (lastPlayedPosition * 100 / duration) < 92)
+          AND (duration = 0 OR (lastPlayedPosition * 100.0 / duration) < $VIDEO_COMPLETION_PERCENT.0)
         ORDER BY lastWatchedAt DESC, timestampAdded DESC
         LIMIT 1
         """
     )
     suspend fun getMostRecentUnfinishedVideo(): VideoEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertVideo(video: VideoEntity): Long
 
     @Update

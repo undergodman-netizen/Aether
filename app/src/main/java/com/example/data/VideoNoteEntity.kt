@@ -1,9 +1,15 @@
 package com.example.data
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "video_notes")
+@Entity(
+    tableName = "video_notes",
+    indices = [
+        Index(value = ["videoUri"], name = "index_video_notes_videoUri")
+    ]
+)
 data class VideoNoteEntity(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,
     val videoUri: String,
